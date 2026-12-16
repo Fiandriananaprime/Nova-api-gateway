@@ -25,19 +25,19 @@ describe("Gateway proxy service identity", () => {
         "x-user-role": "buyer",
         "x-internal-service-token": "attacker-token",
       },
-      "server-side-shared-token",
+      "server-side-shared-token-with-at-least-32-bytes",
     );
 
     expect(headers["x-user-id"]).toBe("verified-user");
     expect(headers["x-user-role"]).toBe("super_admin");
     expect(headers["x-user-name"]).toBe("Verified Admin");
     expect(headers["x-store-id"]).toBe("verified-store");
-    expect(headers["x-internal-service-token"]).toBe("server-side-shared-token");
+    expect(headers["x-internal-service-token"]).toBe("server-side-shared-token-with-at-least-32-bytes");
   });
 
   it("fails closed when the shared service token is missing or weak", () => {
     const request = { headers: {} } as any;
-    expect(() => rewriteProxyRequestHeaders("admin", request, {}, undefined))
+    expect(() => rewriteProxyRequestHeaders("admin", request, {}, undefined)
       .toThrow("A high-entropy INTERNAL_SERVICE_TOKEN is required for Gateway-to-service requests");
   });
 
@@ -52,10 +52,10 @@ describe("Gateway proxy service identity", () => {
       "user",
       request,
       { "x-internal-service-token": "attacker-token" },
-      "server-side-shared-token",
+      "server-side-shared-token-with-at-least-32-bytes",
     );
 
-    expect(headers["x-internal-service-token"]).toBe("server-side-shared-token");
+    expect(headers["x-internal-service-token"]).toBe("server-side-shared-token-with-at-least-32-bytes");
     expect(headers["x-user-id"]).toBe("verified-user");
   });
 });
