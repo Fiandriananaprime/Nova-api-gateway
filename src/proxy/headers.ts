@@ -1,15 +1,16 @@
 import type { FastifyRequest } from "fastify";
-import type { OutgoingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders as Http2IncomingHttpHeaders } from "node:http2";
 
 import type { ServiceName } from "./routes.js";
 
 export function rewriteProxyRequestHeaders(
   service: ServiceName,
   request: FastifyRequest,
-  headers: OutgoingHttpHeaders,
+  headers: IncomingHttpHeaders | Http2IncomingHttpHeaders,
   internalToken = process.env["INTERNAL_SERVICE_TOKEN"],
-): OutgoingHttpHeaders {
-  const forwardedHeaders: OutgoingHttpHeaders = { ...headers };
+): IncomingHttpHeaders | Http2IncomingHttpHeaders {
+  const forwardedHeaders: IncomingHttpHeaders | Http2IncomingHttpHeaders = { ...headers };
 
   // Client-supplied identity and service credentials are never trusted.
   delete forwardedHeaders["x-user-id"];
