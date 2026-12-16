@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 describe("Gateway proxy service identity", () => {
-  it("replaces client-supplied identity and service tokens for Admin Service", () => {
+  it("replaces client-supplied identity and service tokens for every backend", () => {
     const request = {
       userId: "verified-user",
       role: "super_admin",
@@ -35,13 +35,13 @@ describe("Gateway proxy service identity", () => {
     expect(headers["x-internal-service-token"]).toBe("server-side-shared-token");
   });
 
-  it("fails closed when the Admin Service token is not configured", () => {
+  it("fails closed when the shared service token is missing or weak", () => {
     const request = { headers: {} } as any;
     expect(() => rewriteProxyRequestHeaders("admin", request, {}, undefined))
-      .toThrow("INTERNAL_SERVICE_TOKEN is required for Gateway-to-Admin requests");
+      .toThrow("A high-entropy INTERNAL_SERVICE_TOKEN is required for Gateway-to-service requests");
   });
 
-  it("does not forward client-supplied internal tokens to other services", () => {
+  it("replaces client-supplied internal tokens for other services", () => {
     const request = {
       userId: "verified-user",
       role: "buyer",
@@ -55,7 +55,7 @@ describe("Gateway proxy service identity", () => {
       "server-side-shared-token",
     );
 
-    expect(headers["x-internal-service-token"]).toBeUndefined();
+    expect(headers["x-internal-service-token"]).toBe("server-side-shared-token");
     expect(headers["x-user-id"]).toBe("verified-user");
   });
 });
