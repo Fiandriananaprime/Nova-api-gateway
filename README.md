@@ -1,5 +1,7 @@
 # NovaMarket API Gateway
 
+![Node.js 22](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Fastify 5](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white) ![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white) ![WebSocket](https://img.shields.io/badge/WebSocket-010101?logo=socketdotio&logoColor=white)
+
 Single HTTP entry point for the NovaMarket buyer, seller, and admin applications. Built with Node.js 22+, TypeScript, and Fastify 5.
 
 ## Responsibilities
