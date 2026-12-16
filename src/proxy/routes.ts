@@ -1,5 +1,6 @@
 export type ServiceName =
   | "auth"
+  | "export"
   | "user"
   | "product"
   | "store"
@@ -14,39 +15,59 @@ export interface ProxyRoute {
   service: ServiceName;
   rewritePrefix?: string;
   public?: boolean;
+  publicMethods?: string[];
   optionalAuth?: boolean;
   csrf?: boolean;
+  authPurpose?: "access" | "verification" | "sudo";
+  sudo?: boolean;
+  sudoMethods?: string[];
 }
 
 export const proxyRoutes: ProxyRoute[] = [
+  { prefix: "/account/data-export", service: "export", rewritePrefix: "/api/account/data-export", csrf: true },
   {
-    prefix: "/auth/register/seller",
-    service: "admin",
-    rewritePrefix: "/internal/seller",
+    prefix: "/auth/register/seller", service: "admin", rewritePrefix: "/internal/seller-applications",
   },
+  { prefix: "/auth/password/reset", service: "auth", authPurpose: "verification" },
+  { prefix: "/auth/csrf", service: "auth", authPurpose: "verification" },
+  { prefix: "/auth/email/verify", service: "auth", authPurpose: "verification" },
+  { prefix: "/auth/phone/verify", service: "auth", authPurpose: "verification" },
+  { prefix: "/auth/:channel/resend-verification", service: "auth", authPurpose: "verification" },
+  { prefix: "/auth/access/csrf", service: "auth", authPurpose: "access" },
+  { prefix: "/auth/me", service: "auth", authPurpose: "access" },
+  { prefix: "/auth/logout", service: "auth", authPurpose: "access" },
+  { prefix: "/auth/sudo", service: "auth", authPurpose: "access" },
   { prefix: "/auth", service: "auth", public: true },
 
   { prefix: "/account/notifications", service: "notification", csrf: true },
-  { prefix: "/account/sessions", service: "auth", csrf: true },
-  { prefix: "/account/security", service: "auth", csrf: true },
-  { prefix: "/account/phone", service: "auth", csrf: true },
-  { prefix: "/account/settings", service: "auth", csrf: true },
-  { prefix: "/account/email", service: "auth", csrf: true },
-  { prefix: "/account/password", service: "auth", csrf: true },
-  { prefix: "/account", service: "user", csrf: true },
-
+  { prefix: "/account/2fa/setup", service: "auth", rewritePrefix: "/api/account/2fa", csrf: true, sudoMethods: ["POST"] },
+  { prefix: "/account/2fa", service: "auth", csrf: true, sudoMethods: ["POST","DELETE"] },
+  { prefix: "/account/privacy", service: "user", csrf: true },
+  { prefix: "/account/consents", service: "user", csrf: true },
+  {prefix: "/account/profile", service: "auth", csrf: true ,sudoMethods: ["PATCH"] },
+  { prefix: "/account", service: "auth", csrf: true },
+  
   { prefix: "/buyer/notifications/preferences", service: "user", csrf: true },
+  { prefix: "/buyer/favorites/products", service: "user", csrf: true },
+  { prefix: "/buyer/favorites/stores", service: "store", csrf: true },
   { prefix: "/buyer/payment-methods", service: "payment", csrf: true },
   { prefix: "/buyer/profile", service: "user", csrf: true },
   { prefix: "/buyer/addresses", service: "user", csrf: true },
   { prefix: "/buyer/preferences", service: "user", csrf: true },
 
   { prefix: "/seller/notifications/preferences", service: "user", csrf: true },
-  { prefix: "/seller/store/policies", service: "store", csrf: true },
+  { prefix: "/seller/verification", service: "admin", rewritePrefix: "/internal/seller-applications", csrf: true },
+  { prefix: "/seller/followers", service: "store", csrf: true },
+  { prefix: "/seller/settings/shipping", service: "store", csrf: true },
+  { prefix: "/seller/stores", service: "store", csrf: true },
+  { prefix: "/seller/shipping/settings", service: "store", csrf: true },
+  { prefix: "/seller/shipping/track", service: "delivery", csrf: true },
   { prefix: "/seller/payout-methods", service: "payment", csrf: true },
-  { prefix: "/seller/payouts", service: "payment", csrf: true },
+  { prefix: "/seller/payout-settings", service: "payment", csrf: true },
+  { prefix: "/seller/payouts", service: "payment", rewritePrefix: "/seller/payouts", csrf: true },
+  { prefix: "/seller/subscription", service: "payment", csrf: true },
+  { prefix: "/seller/deliveries", service: "delivery", csrf: true },
   { prefix: "/seller/business", service: "store", csrf: true },
-  { prefix: "/seller/verification", service: "store", csrf: true },
   { prefix: "/seller/products", service: "product", csrf: true },
   { prefix: "/seller/inventory", service: "product", csrf: true },
   { prefix: "/seller/orders", service: "order", csrf: true },
@@ -65,18 +86,23 @@ export const proxyRoutes: ProxyRoute[] = [
   { prefix: "/admin/delivery/agents", service: "delivery", csrf: true },
   { prefix: "/admin/payments", service: "payment", csrf: true },
   { prefix: "/admin/products", service: "product", csrf: true },
-  { prefix: "/admin/categories", service: "product", csrf: true },
+  { prefix: "/admin/categories", service: "store", csrf: true },
   { prefix: "/admin/promotions", service: "product", csrf: true },
   { prefix: "/admin/reviews", service: "product", csrf: true },
   { prefix: "/admin/audit-logs", service: "admin", csrf: true },
+  { prefix: "/admin/platform-settings", service: "admin", csrf: true },
   { prefix: "/admin/events", service: "admin", csrf: true },
+  { prefix: "/admin/dashboard", service: "admin" },
+  { prefix: "/admin/top-sellers", service: "admin" },
   { prefix: "/admin/reports", service: "admin", csrf: true },
-  { prefix: "/admin/users", service: "admin", csrf: true },
+  { prefix: "/admin/stores/:id/orders", service: "order", csrf: true },
+  { prefix: "/admin/stores", service: "store", csrf: true },
+  { prefix: "/admin/users", service: "user", csrf: true },
   { prefix: "/admin/admins", service: "admin", csrf: true },
   { prefix: "/admin/orders", service: "order", csrf: true },
-  { prefix: "/admin/profile", service: "user", csrf: true },
+  { prefix: "/admin/profile", service: "auth", rewritePrefix: "/api/account/profile", csrf: true, sudoMethods: ["PATCH"] },
   { prefix: "/admin/settings", service: "user", csrf: true },
-  { prefix: "/admin/security", service: "user", csrf: true },
+  { prefix: "/admin/security", service: "auth", rewritePrefix: "/api/account/security", csrf: true },
 
   { prefix: "/moderator/inventory", service: "product", csrf: true },
   { prefix: "/moderator/products", service: "product", csrf: true },
@@ -84,18 +110,14 @@ export const proxyRoutes: ProxyRoute[] = [
   { prefix: "/orders/:id/tracking", service: "delivery", csrf: true },
   { prefix: "/orders", service: "order", csrf: true },
 
-  { prefix: "/favorites/products", service: "user", csrf: true },
-  { prefix: "/favorites/stores", service: "user", csrf: true },
-
   { prefix: "/checkout", service: "order", csrf: true },
   { prefix: "/cart", service: "order", csrf: true },
 
   { prefix: "/delivery", service: "delivery", csrf: true },
 
   { prefix: "/categories", service: "store", public: true },
-  { prefix: "/products", service: "product", public: true },
+  { prefix: "/products", service: "product", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
   { prefix: "/stores/:id/products", service:"product", public: true },
   { prefix: "/stores/:id/reviews", service: "product", public: true },
-  { prefix: "/stores/:id/follow", service: "store", csrf: true },
   { prefix: "/stores", service: "store", public: true, optionalAuth: true },
 ];

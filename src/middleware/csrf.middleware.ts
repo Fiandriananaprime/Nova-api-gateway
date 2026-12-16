@@ -12,16 +12,22 @@ export const requireCsrf = async (request: FastifyRequest, reply: FastifyReply) 
   const csrfToken = request.headers["x-csrf-token"];
 
   if (!accessToken) {
-    return reply.code(401).send({ error: "Unauthorized" });
+    return reply.code(401).send({
+      error: "Access session required. Obtain its CSRF token from GET /auth/access/csrf.",
+    });
   }
 
   if (typeof csrfToken !== "string" || csrfToken.length === 0) {
-    return reply.code(403).send({ error: "CSRF token required" });
+    return reply.code(403).send({
+      error: "Access session CSRF token required; obtain it from GET /auth/access/csrf.",
+    });
   }
 
   const valid = await authClient.validateCsrf(accessToken, csrfToken);
 
   if (!valid) {
-    return reply.code(403).send({ error: "Invalid CSRF token" });
+    return reply.code(403).send({
+      error: "Invalid access session CSRF token; obtain a new token from GET /auth/access/csrf.",
+    });
   }
 };

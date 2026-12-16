@@ -11,7 +11,7 @@ const getRequestMetadata = (request: FastifyRequest) => ({
   userAgent: request.headers["user-agent"],
 });
 
-export async function registerObservability(app: FastifyInstance) {
+export function registerObservability(app: FastifyInstance) {
   app.addHook("onRequest", async (request) => {
     Reflect.set(request, requestStartTime, Date.now());
 
