@@ -4,7 +4,7 @@ import type WebSocket from "ws";
 import { services } from "../config/index.js";
 import { proxyWebSocket } from "./proxy.js";
 
-export async function websocketRoutes(app: FastifyInstance) {
+export function websocketRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>(
     "/ws/orders/:id",
     {

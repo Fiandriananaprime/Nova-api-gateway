@@ -19,20 +19,22 @@ import {
   websocketRoutes,
 } from "./websocket/index.js";
 import { registerErrorHandler } from "./errors/error-handler.js";
+import { registerRedis } from "./database/redis.js";
 
 const buildApp = () => {
   const app = Fastify({
     logger: true,
   });
 
-  app.register(registerCors);
-  app.register(registerCookie);
-  app.register(registerHelmet);
-  app.register(registerObservability);
+  registerCors(app);
+  registerCookie(app);
+  registerHelmet(app);
+  registerObservability(app);
   registerErrorHandler(app);
+  registerRedis(app);
 
-  app.register(registerWebSocket);
-  app.register(websocketRoutes);
+  registerWebSocket(app);
+  websocketRoutes(app);
 
   app.register(registerProxies);
 

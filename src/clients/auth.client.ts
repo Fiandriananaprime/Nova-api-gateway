@@ -1,14 +1,18 @@
 
 import { services } from "../config"
 import { http } from "./axios"
+import type { AuthPurpose } from "../database/redis.js";
 
 const BASE_URL = services.auth
 
 export class AuthClient {
     private readonly baseUrl = BASE_URL
 
-    async validateSession(accessToken: string) {
-      const session = await http.post(`${this.baseUrl}/internal/validate`,{access_token:accessToken})
+    async validateSession(token: string, purpose: AuthPurpose = "access") {
+      const session = await http.post(`${this.baseUrl}/internal/validate`, {
+        access_token: token,
+        purpose,
+      })
       return session.data
     }
 
