@@ -9,6 +9,7 @@ import {
 } from "../middleware/auth.middleware.js";
 import { requireCsrf } from "../middleware/csrf.middleware.js";
 import { auditAdministrativeMutation } from "./audit.js";
+import { rewriteProxyRequestHeaders } from "./headers.js";
 
 const API_PREFIX = "/api";
 
@@ -34,33 +35,8 @@ export const registerProxies = async (app: FastifyInstance) => {
       prefix: route.prefix,
       rewritePrefix: route.rewritePrefix ?? `${API_PREFIX}${route.prefix}`,
       replyOptions: {
-        rewriteRequestHeaders: (request, headers) => {
-          const forwardedHeaders = { ...headers };
-          delete forwardedHeaders["x-user-id"];
-          delete forwardedHeaders["x-user-role"];
-          delete forwardedHeaders["x-user-name"];
-
-          if (request.userId) {
-            forwardedHeaders["x-user-id"] = request.userId;
-          }
-
-          if (request.role) {
-            forwardedHeaders["x-user-role"] = request.role;
-          }
-
-          if (request.userName) {
-            forwardedHeaders["x-user-name"] = request.userName;
-          }
-
-          const storeId = request.headers["x-store-id"];
-          delete forwardedHeaders["x-store-id"];
-
-          if (typeof storeId === "string") {
-            forwardedHeaders["x-store-id"] = storeId;
-          }
-
-          return forwardedHeaders;
-        },
+        rewriteRequestHeaders: (request, headers) =>
+          rewriteProxyRequestHeaders(route.service, request, headers),
       },
       preHandler: route.optionalAuth
         ? (request, reply) =>
