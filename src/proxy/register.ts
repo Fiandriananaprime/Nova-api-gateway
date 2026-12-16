@@ -36,35 +36,35 @@ export const registerProxies = async (app: FastifyInstance) => {
       rewritePrefix: route.rewritePrefix ?? `${API_PREFIX}${route.prefix}`,
       replyOptions: {
         rewriteRequestHeaders: (request, headers) =>
-          rewriteProxyRequestHeaders(route.service, request, headers),
+          rewriteProxyRequestHeaders(route.service, request as any, headers),
       },
       preHandler: route.optionalAuth
-        ? (request, reply) =>
-            authenticateOptional(request, route.authPurpose ?? "access")
+        ? (request) =>
+            authenticateOptional(request as any, route.authPurpose ?? "access")
         : route.public
           ? route.publicMethods
             ? async (request, reply) => {
                 if (route.publicMethods?.includes(request.method)) return;
-                await authenticate(request, route.authPurpose ?? "access");
+                await authenticate(request as any, route.authPurpose ?? "access");
                 if (reply.sent) return;
-                if (route.csrf) await requireCsrf(request, reply);
+                if (route.csrf) await requireCsrf(request as any, reply);
               }
             : undefined
           : route.csrf
             ? async (request, reply) => {
-                await authenticate(request, route.authPurpose ?? "access");
+                await authenticate(request as any, route.authPurpose ?? "access");
                 if (reply.sent) return;
                 if (
                   route.sudo ||
                   route.sudoMethods?.includes(request.method)
                 ) {
-                  await authenticateSudo(request);
+                  await authenticateSudo(request as any);
                 }
                 if (reply.sent) return;
-                await requireCsrf(request, reply);
+                await requireCsrf(request as any, reply);
               }
-            : (request, reply) =>
-                authenticate(request, route.authPurpose ?? "access"),
+            : (request) =>
+                authenticate(request as any, route.authPurpose ?? "access"),
     });
   }
 };
