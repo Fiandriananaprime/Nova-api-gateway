@@ -7,7 +7,9 @@ const BASE_URL = services.auth
 
 function internalServiceHeaders() {
   const token = process.env["INTERNAL_SERVICE_TOKEN"];
-  if (!token) throw new Error("INTERNAL_SERVICE_TOKEN is required for gateway-to-auth calls");
+  if (!token || Buffer.byteLength(token, "utf8") < 32) {
+    throw new Error("A high-entropy INTERNAL_SERVICE_TOKEN is required for gateway-to-auth calls");
+  }
   return { "x-internal-service-token": token };
 }
 
