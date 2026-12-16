@@ -57,13 +57,14 @@ export const authenticate = async (
     const token = getAuthToken(request, purpose);
     if (!token) throw unauthorized(missingSessionMessage[purpose]);
 
-    const session: { userId: string; sessionId: string; role: UserRole} =
+    const session: { userId: string; sessionId: string; role: UserRole; userName?: string } =
       (await getAccessTokenSession(token, purpose)) ??
       await authClient.validateSession(token, purpose);
 
     request.userId = session.userId;
     request.role = session.role;
     request.sessionId = session.sessionId;
+    request.userName = session.userName ?? null;
 }
 
 export const authenticateSudo = async (request: FastifyRequest) => {

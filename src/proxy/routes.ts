@@ -92,6 +92,8 @@ export const proxyRoutes: ProxyRoute[] = [
   { prefix: "/admin/audit-logs", service: "admin", csrf: true },
   { prefix: "/admin/platform-settings", service: "admin", csrf: true },
   { prefix: "/admin/events", service: "admin", csrf: true },
+  { prefix: "/admin/dashboard", service: "admin" },
+  { prefix: "/admin/top-sellers", service: "admin" },
   { prefix: "/admin/reports", service: "admin", csrf: true },
   { prefix: "/admin/stores/:id/orders", service: "order", csrf: true },
   { prefix: "/admin/stores", service: "store", csrf: true },

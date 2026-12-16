@@ -8,10 +8,13 @@ import {
   authenticateSudo,
 } from "../middleware/auth.middleware.js";
 import { requireCsrf } from "../middleware/csrf.middleware.js";
+import { auditAdministrativeMutation } from "./audit.js";
 
 const API_PREFIX = "/api";
 
 export const registerProxies = async (app: FastifyInstance) => {
+  app.addHook("onResponse", auditAdministrativeMutation);
+
   for (const route of proxyRoutes) {
     const upstream = services[route.service];
 
@@ -35,6 +38,7 @@ export const registerProxies = async (app: FastifyInstance) => {
           const forwardedHeaders = { ...headers };
           delete forwardedHeaders["x-user-id"];
           delete forwardedHeaders["x-user-role"];
+          delete forwardedHeaders["x-user-name"];
 
           if (request.userId) {
             forwardedHeaders["x-user-id"] = request.userId;
@@ -42,6 +46,10 @@ export const registerProxies = async (app: FastifyInstance) => {
 
           if (request.role) {
             forwardedHeaders["x-user-role"] = request.role;
+          }
+
+          if (request.userName) {
+            forwardedHeaders["x-user-name"] = request.userName;
           }
 
           const storeId = request.headers["x-store-id"];

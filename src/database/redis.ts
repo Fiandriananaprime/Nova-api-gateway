@@ -25,11 +25,11 @@ export const registerRedis = (app: FastifyInstance) => {
 export const getAccessTokenSession = async (
   token: string,
   purpose: AuthPurpose,
-): Promise<{ userId: string; sessionId: string } | null> => {
+): Promise<{ userId: string; sessionId: string; role: UserRole; userName?: string } | null> => {
   try {
     const value = await redis.get(`${purpose}_token:${token}`);
     return value
-      ? (JSON.parse(value) as { userId: string; sessionId: string; role:UserRole })
+      ? (JSON.parse(value) as { userId: string; sessionId: string; role: UserRole; userName?: string })
       : null;
   } catch (cause) {
     const error = new Error("Authentication store unavailable", { cause }) as Error & {
