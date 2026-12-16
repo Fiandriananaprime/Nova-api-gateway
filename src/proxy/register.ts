@@ -39,6 +39,19 @@ export const registerProxies = async (app: FastifyInstance) => {
           delete forwardedHeaders["x-user-id"];
           delete forwardedHeaders["x-user-role"];
           delete forwardedHeaders["x-user-name"];
+          // Never trust a client-supplied service credential. The Gateway
+          // injects its own shared token only when calling the Admin Service.
+          delete forwardedHeaders["x-internal-service-token"];
+
+          if (route.service === "admin") {
+            const internalToken = process.env["INTERNAL_SERVICE_TOKEN"];
+            if (!internalToken) {
+              const error = new Error("INTERNAL_SERVICE_TOKEN is required for Gateway-to-Admin requests") as Error & { statusCode: number };
+              error.statusCode = 503;
+              throw error;
+            }
+            forwardedHeaders["x-internal-service-token"] = internalToken;
+          }
 
           if (request.userId) {
             forwardedHeaders["x-user-id"] = request.userId;
