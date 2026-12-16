@@ -26,14 +26,12 @@ export function rewriteProxyRequestHeaders(
   delete forwardedHeaders["x-store-id"];
   if (typeof storeId === "string") forwardedHeaders["x-store-id"] = storeId;
 
-  if (service === "admin") {
-    if (!internalToken) {
-      const error = new Error("INTERNAL_SERVICE_TOKEN is required for Gateway-to-Admin requests") as Error & { statusCode: number };
-      error.statusCode = 503;
-      throw error;
-    }
-    forwardedHeaders["x-internal-service-token"] = internalToken;
+  if (!internalToken || internalToken.length < 32) {
+    const error = new Error("A high-entropy INTERNAL_SERVICE_TOKEN is required for Gateway-to-service requests") as Error & { statusCode: number };
+    error.statusCode = 503;
+    throw error;
   }
+  forwardedHeaders["x-internal-service-token"] = internalToken;
 
   return forwardedHeaders;
 }
