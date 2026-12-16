@@ -37,7 +37,9 @@ describe("Gateway proxy service identity", () => {
 
   it("fails closed when the shared service token is missing or weak", () => {
     const request = { headers: {} } as any;
-    expect(() => rewriteProxyRequestHeaders("admin", request, {}, undefined)
+    expect(() => rewriteProxyRequestHeaders("admin", request, {}, undefined))
+      .toThrow("A high-entropy INTERNAL_SERVICE_TOKEN is required for Gateway-to-service requests");
+    expect(() => rewriteProxyRequestHeaders("admin", request, {}, "short"))
       .toThrow("A high-entropy INTERNAL_SERVICE_TOKEN is required for Gateway-to-service requests");
   });
 
