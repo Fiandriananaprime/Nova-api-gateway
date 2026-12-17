@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import proxy from "@fastify/http-proxy";
 import { services } from "../config/index.js";
 import { proxyRoutes } from "./routes.js";
@@ -30,6 +30,53 @@ export const registerProxies = async (app: FastifyInstance) => {
       continue;
     }
 
+    const authPurpose = route.authPurpose ?? "access";
+    const requiresSudo = (method: string) =>
+      route.sudo === true || route.sudoMethods?.includes(method) === true;
+
+    let preHandler:
+      | ((request: FastifyRequest, reply: FastifyReply) => Promise<void>)
+      | undefined;
+
+    if (route.optionalAuth) {
+      if (route.publicMethods) {
+        preHandler = async (request, reply) => {
+          if (route.publicMethods?.includes(request.method)) {
+            await authenticateOptional(request as any, authPurpose);
+            return;
+          }
+          await authenticate(request as any, authPurpose);
+          if (reply.sent) return;
+          if (requiresSudo(request.method)) await authenticateSudo(request as any);
+          if (reply.sent) return;
+          if (route.csrf) await requireCsrf(request as any, reply);
+        };
+      } else {
+        preHandler = (request) => authenticateOptional(request as any, authPurpose);
+      }
+    } else if (route.public) {
+      if (route.publicMethods) {
+        preHandler = async (request, reply) => {
+          if (route.publicMethods?.includes(request.method)) return;
+          await authenticate(request as any, authPurpose);
+          if (reply.sent) return;
+          if (requiresSudo(request.method)) await authenticateSudo(request as any);
+          if (reply.sent) return;
+          if (route.csrf) await requireCsrf(request as any, reply);
+        };
+      }
+    } else if (route.csrf) {
+      preHandler = async (request, reply) => {
+        await authenticate(request as any, authPurpose);
+        if (reply.sent) return;
+        if (requiresSudo(request.method)) await authenticateSudo(request as any);
+        if (reply.sent) return;
+        await requireCsrf(request as any, reply);
+      };
+    } else {
+      preHandler = (request) => authenticate(request as any, authPurpose);
+    }
+
     await app.register(proxy, {
       upstream,
       prefix: route.prefix,
@@ -38,33 +85,7 @@ export const registerProxies = async (app: FastifyInstance) => {
         rewriteRequestHeaders: (request, headers) =>
           rewriteProxyRequestHeaders(route.service, request as any, headers),
       },
-      preHandler: route.optionalAuth
-        ? (request) =>
-            authenticateOptional(request as any, route.authPurpose ?? "access")
-        : route.public
-          ? route.publicMethods
-            ? async (request, reply) => {
-                if (route.publicMethods?.includes(request.method)) return;
-                await authenticate(request as any, route.authPurpose ?? "access");
-                if (reply.sent) return;
-                if (route.csrf) await requireCsrf(request as any, reply);
-              }
-            : undefined
-          : route.csrf
-            ? async (request, reply) => {
-                await authenticate(request as any, route.authPurpose ?? "access");
-                if (reply.sent) return;
-                if (
-                  route.sudo ||
-                  route.sudoMethods?.includes(request.method)
-                ) {
-                  await authenticateSudo(request as any);
-                }
-                if (reply.sent) return;
-                await requireCsrf(request as any, reply);
-              }
-            : (request) =>
-                authenticate(request as any, route.authPurpose ?? "access"),
+      preHandler,
     });
   }
 };

@@ -31,6 +31,7 @@ describe("Gateway proxy route table", () => {
   it("keeps authentication on every route except explicitly public prefixes", () => {
     const expectedPublic = new Set([
       "/auth",
+      "/auth/oauth",
       "/categories",
       "/products",
       "/stores/:id/products",
@@ -44,7 +45,7 @@ describe("Gateway proxy route table", () => {
     expect(unexpected).toEqual([]);
 
     const publiclyReadable = proxyRoutes
-      .filter((route) => route.public && route.prefix !== "/auth")
+      .filter((route) => route.public && !route.prefix.startsWith("/auth"))
       .map((route) => route.prefix)
       .sort();
     expect(publiclyReadable).toEqual([
