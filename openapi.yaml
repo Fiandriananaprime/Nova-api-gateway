@@ -61,6 +61,16 @@ tags:
   description: Seller balances, payout methods and payout history
 - name: Seller - Shipping
   description: Seller shipping settings
+- name: Seller - Deliveries
+  description: Seller delivery tracking and fulfillment visibility
+- name: Seller - Subscriptions
+  description: Seller plan and billing management
+- name: Seller - AI
+  description: Seller AI assistant and automation workflows
+- name: Seller - Team
+  description: Seller team membership and roles
+- name: Seller - Integrations
+  description: Seller API keys, webhooks and channel integrations
 - name: Admin - Dashboard
   description: Platform dashboard
 - name: Admin - Users
@@ -98,15 +108,22 @@ tags:
   description: Global activity stream for buyers, sellers, moderators and delivery agents
 - name: Admin - Admin Accounts
   description: Administration of admin, moderator and delivery accounts
-security:
-- cookieAuth: []
 components:
   securitySchemes:
+    sudoMode:
+      type: apiKey
+      in: cookie
+      name: sudo_mode
     cookieAuth:
       type: apiKey
       in: cookie
       name: access_token
       description: Secure, HttpOnly access-token cookie. Sent automatically by the browser over HTTPS.
+    verificationCookie:
+      type: apiKey
+      in: cookie
+      name: verification_token
+      description: HttpOnly verification-session cookie used during password reset and account verification.
     refreshCookieAuth:
       type: apiKey
       in: cookie
@@ -126,6 +143,13 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Cursor for pagination
     SearchParam:
       name: search
       in: query
@@ -135,6 +159,15 @@ components:
       in: path
       required: true
       schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique key for safely retrying a payout request. Reuse the same key when retrying the same operation.
+      schema:
+        type: string
+        format: uuid
+      example: "8c45a4c0-5d12-4c18-9f37-61bdb48f2f90"
     CsrfHeader:
       name: X-CSRF-Token
       in: header
@@ -197,6 +230,40 @@ components:
       type: string
       enum: [active, suspended]
 
+    AuthMe:
+      type: object
+      required: [userId, email, phone, role, status, adminRole, emailVerified, phoneVerified]
+      properties:
+        userId: {type: string, format: uuid}
+        email: {type: string, format: email, nullable: true}
+        phone: {type: string, nullable: true}
+        role: {$ref: '#/components/schemas/UserRole'}
+        status: {$ref: '#/components/schemas/UserStatus'}
+        adminRole: {$ref: '#/components/schemas/AdminRole', nullable: true}
+        emailVerified: {type: boolean}
+        phoneVerified: {type: boolean}
+
+    AuthLoginUser:
+      type: object
+      required: [id, firstName, lastName, email, phone, role, status, adminRole, emailVerified, phoneVerified, pendingEmail, pendingPhone, lastLoginAt, lastLoginIp, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        firstName: {type: string}
+        lastName: {type: string}
+        email: {type: string, format: email, nullable: true}
+        phone: {type: string, nullable: true}
+        role: {$ref: '#/components/schemas/UserRole'}
+        status: {$ref: '#/components/schemas/UserStatus'}
+        adminRole: {$ref: '#/components/schemas/AdminRole', nullable: true}
+        emailVerified: {type: boolean}
+        phoneVerified: {type: boolean}
+        pendingEmail: {type: string, format: email, nullable: true}
+        pendingPhone: {type: string, nullable: true}
+        lastLoginAt: {type: string, format: date-time}
+        lastLoginIp: {type: string, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+
     AdminRole:
       type: string
       enum: [super_admin, admin, moderator, delivery]
@@ -222,9 +289,27 @@ components:
         instructions: {type: string, nullable: true}
         isDefault: {type: boolean, default: false}
 
+    AddressUpdateRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        label: {type: string, minLength: 1, maxLength: 100}
+        recipientName: {type: string, minLength: 1, maxLength: 200}
+        phone: {type: string, minLength: 1, maxLength: 30}
+        street: {type: string, minLength: 1}
+        district: {type: string, minLength: 1, maxLength: 150}
+        city: {type: string, minLength: 1, maxLength: 150}
+        region: {type: string, minLength: 1, maxLength: 150}
+        postalCode: {type: string, minLength: 1, maxLength: 20, nullable: true}
+        latitude: {type: number, minimum: -90, maximum: 90, nullable: true}
+        longitude: {type: number, minimum: -180, maximum: 180, nullable: true}
+        instructions: {type: string}
+        isDefault: {type: boolean}
+
     User:
       type: object
-      required: [id, firstName, lastName, email, role, status]
+      required: [id, firstName, lastName, email, role, status, createdAt]
       properties:
         id: {type: string, format: uuid}
         firstName: {type: string, example: Rakoto}
@@ -238,10 +323,27 @@ components:
         phoneVerified: {type: boolean, default: false}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
+        lastLoginIp: {type: string, nullable: true}
         lastLoginAt: {type: string, format: date-time, nullable: true}
         addresses:
           type: array
           items: {$ref: '#/components/schemas/Address'}
+
+    BuyerProfile:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - $ref: '#/components/schemas/BuyerPreferences'
+        - type: object
+          properties:
+            ordersCount:
+              type: integer
+              nullable: true
+              description: Buyer order count; returned for buyer accounts.
+        
+    SellerProfile:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - $ref: '#/components/schemas/SellerSettings'    
 
     ProfileUpdateRequest:
       type: object
@@ -249,36 +351,65 @@ components:
         firstName: {type: string}
         lastName: {type: string}
         phone: {type: string}
-        avatarUrl: {type: string}
+        email: {type: string, format: email}
+        password: {type: string, format: password, minLength: 8, maxLength: 100}
 
     AdminProfile:
       allOf:
       - $ref: '#/components/schemas/User'
-      - type: object
-        properties:
-          adminRole: {$ref: '#/components/schemas/AdminRole'}
-          lastLoginIp: {type: string, nullable: true}
+      - $ref: '#/components/schemas/AdminRole'
+          
 
     RegisterRequest:
       type: object
+      additionalProperties: false
       required:
-      - firstName
-      - lastName
-      - email
-      - password
+        - firstName
+        - lastName
+        - password
       properties:
-        firstName: {type: string}
-        lastName: {type: string}
-        email: {type: string, format: email}
-        password: {type: string, format: password, minLength: 8}
-      description: Public registration. Creates a buyer account only; seller onboarding uses /auth/register/seller and 
-        admin accounts use /admin/admins.
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 30
+
+      oneOf:
+        - required: [email]
+        - required: [phone]
+
+      description: >
+        Public registration. Creates a buyer account only.
+        Exactly one contact method must be provided: email or phone.
+        Seller onboarding uses /auth/register/seller.
+        Admin accounts are created through /admin/admins.
+        
     LoginRequest:
       type: object
-      required: [email, password]
+      additionalProperties: false
+      required: [identifier, password]
       properties:
-        email: {type: string, format: email}
-        password: {type: string, format: password}
+        identifier:
+          type: string
+          minLength: 1
+          description: Account email address or phone number in international format.
+          example: '+261340000000'
+        password: {type: string, format: password, minLength: 1}
         remember: {type: boolean, default: false}
 
     ChangePasswordRequest:
@@ -290,22 +421,30 @@ components:
 
     ForgotPasswordRequest:
       type: object
-      required: [email]
+      required: [identifier]
       properties:
-        email: {type: string, format: email}
+        identifier:
+          type: string
+          description: Email or phone number of the account to reset password for.
+        method:
+          type: string
+          enum: [email, phone, totp, recovery_code]
 
-    ChangeEmailRequest:
+    PasswordResetRequest:
       type: object
-      required: [newEmail, password]
+      required: [newPassword, code, channel]
+      additionalProperties: false
       properties:
-        newEmail: {type: string, format: email}
-        password: {type: string, format: password}
+        newPassword: {type: string, format: password, minLength: 8, maxLength: 100}
+        code: {type: string, minLength: 6, maxLength: 8, pattern: '^[0-9]{6}([0-9]{2})?$'}
+        channel: {type: string, enum: [email, phone, totp, recovery_code]}
 
     VerificationCodeRequest:
       type: object
+      additionalProperties: false
       required: [code]
       properties:
-        code: {type: string, minLength: 4, maxLength: 10}
+        code: {type: string, minLength: 6, maxLength: 6, pattern: '^[0-9]{6}$'}
 
     Session:
       type: object
@@ -334,7 +473,7 @@ components:
       properties:
         secret: {type: string}
         otpauthUrl: {type: string}
-        qrCodeUrl: {type: string}
+        qrCode: {type: string}
 
     RecoveryCodes:
       type: object
@@ -347,9 +486,6 @@ components:
       type: object
       properties:
         profileVisibility: {type: string, enum: [private, public]}
-        activityPersonalization: {type: boolean}
-        analyticsConsent: {type: boolean}
-        marketingConsent: {type: boolean}
         dataSharing: {type: boolean}
 
     ConsentSettings:
@@ -377,7 +513,6 @@ components:
         email: {type: boolean, default: false}
         push: {type: boolean, default: true}
         sms: {type: boolean, default: false}
-        frequency: {type: string, enum: [monthly, daily, weekly], default: monthly}
 
     Notification:
       type: object
@@ -406,9 +541,43 @@ components:
           type: array
           items: {$ref: '#/components/schemas/Category'}
 
+    CategoryAttribute:
+      type: object
+      required: [key, label, required]
+      properties:
+        key: {type: string, description: Exact key sent in Product.specs}
+        label: {type: string}
+        required: {type: boolean}
+
+    CategoryDetails:
+      allOf:
+      - $ref: '#/components/schemas/Category'
+      - type: object
+        required: [attributes]
+        properties:
+          attributes:
+            type: array
+            items: {$ref: '#/components/schemas/CategoryAttribute'}
+
     ProductSpecs:
       type: object
-      additionalProperties: {type: string}
+      description: >
+        Product specifications keyed by the exact keys defined in the selected
+        category's CategorySpec. Values must match the corresponding spec type.
+      additionalProperties:
+        oneOf:
+          - type: string
+          - type: number
+          - type: boolean
+          - type: array
+            items:
+              type: string
+
+    ProductImageUploadResponse:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri, description: CDN or persistent storage URL for the uploaded image}
 
     ProductVariant:
       type: object
@@ -417,6 +586,29 @@ components:
         values:
           type: array
           items: {type: string}
+
+    ProductBuyer:
+      type: object
+      required: [id, name, price, storeId, storeName, categoryId, categoryName, stock, images, rating, reviewsCount]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        brand: {type: string, nullable: true}
+        description: {type: string}
+        price: {type: number, format: double}
+        rating: {type: number, minimum: 0, maximum: 5}
+        reviewsCount: {type: integer, minimum: 0}
+        storeId: {type: string, format: uuid}
+        storeName: {type: string}
+        categoryId: {type: string, format: uuid}
+        categoryName: {type: string}
+        images: {type: array, items: {type: object, properties: {url: {type: string, format: uri}, isDefault: {type: boolean}}}}
+        stock: {type: integer, minimum: 0}
+        sku: {type: string}
+        tags: {type: array, items: {type: string}}
+        specs: {$ref: '#/components/schemas/ProductSpecs'}
+        variants: {type: array, items: {$ref: '#/components/schemas/ProductVariant'}}
+        createdAt: {type: string, format: date-time}
 
     Product:
       type: object
@@ -438,6 +630,7 @@ components:
           type: array
           items:
             type: object
+            required: [url]
             properties:
               url:
                 type: string
@@ -454,17 +647,67 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ProductVariant'}
         status:
-          type: string
-          enum: [draft, pending, approved, rejected]
+          $ref: "#/components/schemas/ProductStatus"
+        moderationStatus:
+          $ref: "#/components/schemas/ProductModerationStatus"
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
         views: {type: integer, default: 0}
         soldCount: {type: integer, default: 0}
         wishlistCount: {type: integer, default: 0}
 
+    ProductModerationStatus:
+      type: string
+      enum:
+        - draft
+        - pending
+        - approved
+        - rejected
+
+    ProductStatus:
+      type: string
+      enum:
+        - active
+        - inactive
+
+    ProductSummary:
+      type: object
+      required: [id, name, price, rating, reviewsCount, storeId, categoryId, status, images]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        brand: {type: string, nullable: true}
+        price: {type: number, format: double}
+        rating: {type: number, format: double, minimum: 0, maximum: 5}
+        reviewsCount: {type: integer, minimum: 0}
+        storeId: {type: string, format: uuid}
+        categoryId: {type: string, format: uuid}
+        status: {$ref: "#/components/schemas/ProductStatus"}
+        images: {type: string}
+        createdAt: {type: string, format: date-time}
+        tags: {type: array, items: {type: string}}
+
+    SellerProductSummary:
+      type: object
+      required: [id, name, price, rating, reviewsCount, categoryId, status, images]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        brand: {type: string, nullable: true}
+        price: {type: number, format: double}
+        rating: {type: number, format: double, minimum: 0, maximum: 5}
+        reviewsCount: {type: integer, minimum: 0}
+        categoryId: {type: string, format: uuid}
+        status: {$ref: "#/components/schemas/ProductStatus"}
+        moderationStatus: {$ref: "#/components/schemas/ProductModerationStatus"}
+        images: {type: string}
+        createdAt: {type: string, format: date-time}
+        tags: {type: array, items: {type: string}}
+
     ProductInput:
       type: object
       required: [name, price, categoryId, stock]
+      description: New seller products are created as moderation drafts. Submit a draft for review by PATCHing its resource with moderationStatus pending.
       properties:
         name: {type: string}
         description: {type: string}
@@ -475,7 +718,12 @@ components:
           items: {type: string}
         images:
           type: array
-          items: {type: string, format: binary}
+          items:
+            type: object
+            required: [url]
+            properties:
+              url: {type: string, format: uri}
+              isDefault: {type: boolean, default: false}
         price: {type: number, minimum: 0}
         stock: {type: integer, minimum: 0}
         specs:
@@ -484,14 +732,8 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ProductVariant'}
         status:
-          type: string
-          enum: [active, draft, inactive]
-          default: draft
-
-    SellerProfile:
-      allOf:
-      - $ref: '#/components/schemas/User'
-      - type: object
+          $ref: '#/components/schemas/ProductStatus'
+          default: inactive
 
     Store:
       type: object
@@ -511,13 +753,26 @@ components:
         followersCount: {type: integer}
         description: {type: string, nullable: true}
         isOpen: {type: boolean}
-        isFollowedByCurrentUser: {type: boolean}
+        isFollowedByCurrentUser: {type: boolean, nullable: true}
         contact:
           type: object
           properties:
             phone: {type: string, nullable: true}
             email: {type: string, format: email, nullable: true}
             website: {type: string, nullable: true}
+
+    StoreSummary:
+      type: object
+      required: [id, name, slug, logoUrl, verified, rating, reviewsCount, productsCount]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        slug: {type: string}
+        logoUrl: {type: string, nullable: true}
+        verified: {type: boolean}
+        rating: {type: number, minimum: 0, maximum: 5}
+        reviewsCount: {type: integer}
+        productsCount: {type: integer}
 
     BusinessHours:
       type: object
@@ -548,6 +803,9 @@ components:
         location: {type: string}
         phone: {type: string}
         email: {type: string, format: email}
+        businessType: {type: string, enum: [individual, company], nullable: true}
+        taxId: {type: string, nullable: true}
+        registrationNumber: {type: string, nullable: true}
         vacationMode: {type: boolean}
         businessHours: {$ref: '#/components/schemas/BusinessHours'}
         socialLinks:
@@ -557,6 +815,26 @@ components:
             instagram: {type: string, nullable: true}
             website: {type: string, nullable: true}
         policies: {$ref: '#/components/schemas/StorePolicies'}
+      
+    StoreSettingUpdate:
+      type: object
+      properties:
+        name: {type: string}
+        slug: {type: string}
+        description: {type: string}
+        logoUrl: {type: string, nullable: true}
+        coverUrl: {type: string, nullable: true}
+        location: {type: string}
+        phone: {type: string}
+        email: {type: string, format: email}
+        vacationMode: {type: boolean}
+        businessHours: {$ref: '#/components/schemas/BusinessHours'}
+        socialLinks:
+          type: object
+          properties:
+            facebook: {type: string, nullable: true}
+            instagram: {type: string, nullable: true}
+            website: {type: string, nullable: true}
 
     Review:
       type: object
@@ -573,14 +851,13 @@ components:
         replied: {type: boolean}
         reply: {type: string, nullable: true}
         replyDate: {type: string, format: date-time, nullable: true}
-        productImage:
-          type: string
-          nullable: true
+        productImage: {type: string}
         verifiedPurchase:
           type: boolean
         helpfulCount:
           type: integer
-        status: {type: string, enum: [published, hidden, pending]}
+        status: {type: string, enum: [published, hidden, pending,rejected]}
+
     ReviewInput:
       type: object
       required: [rating, comment]
@@ -605,31 +882,55 @@ components:
 
     PaymentMethod:
       type: object
+      required: [id, type, isDefault, verified, createdAt, updatedAt]
       properties:
-        id: {type: string, format: uuid}
-        type:
-          type: string
-          enum: [card, mvola, orange_money]
-        provider: {type: string, nullable: true}
-        label: {type: string, nullable: true}
-        last4: {type: string, nullable: true}
-        phone: {type: string, nullable: true}
-        isDefault: {type: boolean}
-        createdAt: {type: string, format: date-time}
-        verified: {type: boolean}
-        expired: {type: boolean}
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [card, mvola, orange_money] }
+        provider: { type: string, nullable: true }
+        label: { type: string, nullable: true }
+        brand: { type: string, nullable: true }
+        last4: { type: string, nullable: true }
+        expMonth: { type: integer, nullable: true }
+        expYear: { type: integer, nullable: true }
+        phone: { type: string, nullable: true }
+        isDefault: { type: boolean }
+        verified: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      anyOf:
+        - properties:
+            type:
+              enum: [card]
+          required: [brand, last4, expMonth, expYear]
+        - properties:
+            type:
+              enum: [mvola, orange_money]
+          required: [phone]
 
-    AddPaymentMethodRequest:
+    CreatePaymentMethodRequest:
       type: object
-      required: [type]
+      required: [ type ]
       properties:
-        type:
-          type: string
-          enum: [card, mvola, orange_money]
-        token: {type: string, nullable: true, description: Payment provider token. Never send raw card data to Nova 
-            Market.}
-        phone: {type: string, nullable: true}
-        isDefault: {type: boolean, default: false}
+        type: { type: string, enum: [ card, mvola, orange_money ] }
+        label: { type: string, nullable: true }
+        provider: { type: string, nullable: true }
+        providerPaymentMethodId: { type: string, nullable: true, description: Payment provider ID. Never send raw card data. }
+        phone: { type: string, nullable: true }
+        isDefault: { type: boolean, default: false }
+
+    ConfirmPhonePaymentMethodRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: {type: string, pattern: '^\d{6}$'}
+
+    PatchPaymentMethodRequest:
+      type: object
+      properties:
+        label: { type: string, nullable: true }
+        phone: { type: string, nullable: true }
+        isDefault: { type: boolean }
 
     CartItem:
       type: object
@@ -657,7 +958,7 @@ components:
       type: object
       required: [qty]
       properties:
-        qty: {type: integer, minimum: 0}
+        qty: {type: integer, minimum: 1}
 
     Cart:
       type: object
@@ -666,7 +967,6 @@ components:
           type: array
           items: {$ref: '#/components/schemas/CartItem'}
         subtotal: {type: number}
-        itemsCount: {type: integer}
 
     OrderItem:
       type: object
@@ -681,7 +981,7 @@ components:
 
     OrderStatus:
       type: string
-      enum: [pending, confirmed, processing, preparing, delivered, cancelled]
+      enum: [pending, confirmed, out_of_delivery, delivered, cancelled]
 
     PaymentStatus:
       type: string
@@ -710,11 +1010,17 @@ components:
         deliveryMethod: {type: string, enum: [standard, express, pickup]}
         paymentMethod: {type: string, enum: [mvola, orange_money, card, cod]}
         paymentStatus: {$ref: '#/components/schemas/PaymentStatus'}
+        paymentAction:
+          type: object
+          nullable: true
+          properties:
+            redirectUrl: {type: string, nullable: true}
+            clientSecret: {type: string, nullable: true}
         address: {$ref: '#/components/schemas/Address'}
         tracking:
           type: array
           items: {$ref: '#/components/schemas/TrackingPoint'}
-        estimatedDelivery: {type: string, format: date-time, nullable: true}
+        estimatedDelivery: {type: string, format: date-time}
         note: {type: string, nullable: true}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
@@ -738,6 +1044,12 @@ components:
         paymentPhoneNumber: {type: string, nullable: true}
         note: {type: string, nullable: true}
 
+    CancelOrderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        cancelReason: {type: string, nullable: true}
+
     OrderStatusUpdate:
       type: object
       required: [status]
@@ -757,13 +1069,42 @@ components:
         uploadedAt: {type: string, format: date-time}
         rejectionReason: {type: string, nullable: true}
 
+    SellerApplicationRequest:
+      type: object
+      required: [store]
+      properties:
+        comments: {type: string}
+        store:
+          type: object
+          required: [location, businessType, documents]
+          properties:
+            location: {type: string}
+            storeName: {type: string}
+            businessType:
+              type: string
+              enum: [individual, company]
+            taxId: {type: string}
+            registrationNumber: {type: string}
+            documents:
+              type: array
+              items:
+                type: object
+                required: [type, fileUrl]
+                properties:
+                  type:
+                    type: string
+                    enum: [identity, business_registration, tax_document, bank_account]
+                  fileUrl: {type: string, format: uri}
+
     SellerApplication:
       type: object
+      required: [id, applicantUserId, status]
       properties:
+        id: {type: string, format: uuid}
+        applicantUserId: {type: string, format: uuid}
         status:
           type: string
           enum:
-          - not_submitted
           - pending
           - approved
           - rejected
@@ -818,7 +1159,13 @@ components:
         sellerAnnouncements: {type: boolean, default: true}
         email: {type: boolean, default: true}
         push: {type: boolean, default: true}
+        webPush: {type: boolean, default: true}
         sms: {type: boolean, default: false}
+        returnRequests: {type: boolean, default: true}
+        payouts: {type: boolean, default: true}
+        customerMessages: {type: boolean, default: true}
+        digestTime: {type: string, nullable: true, example: '09:00'}
+        doNotDisturbEnd: {type: string, nullable: true, example: '22:00'}
 
     SellerSettings:
       type: object
@@ -826,14 +1173,9 @@ components:
         theme: {$ref: '#/components/schemas/Theme'}
         lang: {$ref: '#/components/schemas/Lang'}
         notifications: {$ref: '#/components/schemas/SellerNotificationPrefs'}
-
-    SellerBalance:
-      type: object
-      properties:
-        available: {type: number}
-        pending: {type: number}
-        totalEarned: {type: number}
-        totalPaidOut: {type: number}
+        timezone: {type: string, nullable: true}
+        dateFormat: {type: string, enum: [DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD], nullable: true}
+        analyticsConsent: {type: boolean}
 
     SellerPayoutMethod:
       type: object
@@ -851,9 +1193,16 @@ components:
       required: [type, accountName, account]
       properties:
         type: {type: string, enum: [mvola, orange_money, bank_account]}
-        accountName: {type: string}
+        label: {type: string, nullable: true}
         account: {type: string}
         isDefault: {type: boolean, default: false}
+
+    SellerPayoutMethodUpdate:
+      type: object
+      properties:
+        label: {type: string, nullable: true}
+        verify: {type: boolean, default: true}
+        isDefault: {type: boolean}
 
     Payout:
       type: object
@@ -861,6 +1210,7 @@ components:
         id: {type: string, format: uuid}
         amount: {type: number}
         status: {type: string, enum: [pending, processing, completed, failed, cancelled]}
+        newBalance: {type: number}
         method: {type: string}
         createdAt: {type: string, format: date-time}
         paidAt: {type: string, format: date-time, nullable: true}
@@ -919,7 +1269,7 @@ components:
         reserved: {type: integer}
         available: {type: integer}
         threshold: {type: integer}
-        status: {type: string, enum: [in_stock, low_stock, out_of_stock]}
+        status: {type: string, enum: [in_stock, low_stock, out_of_stock, critical]}
 
     InventoryUpdate:
       type: object
@@ -960,35 +1310,31 @@ components:
       properties:
         id: {type: string, format: uuid}
         storeId: {type: string, format: uuid}
+        storeName: {type: string}
         name: {type: string}
         type: {type: string, enum: [percentage, fixed]}
         discount: {type: number}
+        description: {type: string, nullable: true}
         productIds:
           type: array
           items: {type: string, format: uuid}
-        productsCount: {type: integer}
         startDate: {type: string, format: date}
         endDate: {type: string, format: date}
         status: {type: string, enum: [active, scheduled, inactive, expired]}
         code:
           type: string
           nullable: true
-
         minimumOrderAmount:
           type: number
           nullable: true
-
         maximumDiscount:
           type: number
           nullable: true
-
         usageLimit:
           type: integer
           nullable: true
-
         usedCount:
           type: integer
-
         isAutomatic:
           type: boolean
 
@@ -997,24 +1343,396 @@ components:
       required: [name, type, discount, startDate, endDate]
       properties:
         name: {type: string}
-        type: {type: string, enum: [percentage, fixed]}
+        discountType: {type: string, enum: [percent, fixed]}
         discount: {type: number, minimum: 0}
+        code: {type: string, nullable: true}
         productIds:
           type: array
           items: {type: string, format: uuid}
         startDate: {type: string, format: date}
         endDate: {type: string, format: date}
+        minimumOrderAmount: {type: number, minimum: 0, nullable: true}
+        maximumDiscount: {type: number, minimum: 0, nullable: true}
+        usageLimit: {type: integer, minimum: 1, nullable: true}
+        isAutomatic: {type: boolean, default: false}
+
     Customer:
       type: object
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
         email: {type: string, format: email}
+        phone: {type: string, nullable: true}
         avatarInitial: {type: string}
         ordersCount: {type: integer}
         totalSpent: {type: number}
         lastOrderDate: {type: string, format: date, nullable: true}
         status: {type: string, enum: [active, inactive]}
+        city: {type: string, nullable: true}
+        district: {type: string, nullable: true}
+
+    SellerOrderUpdate:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [confirmed, processing, shipped, delivered, cancelled]
+        tracking: {type: string, nullable: true}
+      minProperties: 1
+
+    SellerDeliveryStatus:
+      type: string
+      enum: [awaiting_dispatch, in_transit, delayed, delivered]
+
+    SellerDeliveryEvent:
+      type: object
+      required: [id, type, description, createdAt]
+      properties:
+        id: {type: string}
+        type: {type: string, enum: [dispatch, location, delay, arrival, delivered]}
+        description: {type: string}
+        createdAt: {type: string, format: date-time}
+
+    SellerDelivery:
+      type: object
+      required:
+      - id
+      - orderId
+      - orderReference
+      - status
+      - coordinates
+      - initialCoordinates
+      - targetCoordinates
+      - destination
+      - items
+      - totalAmount
+      - paymentMethod
+      - deliveryMethod
+      - lastUpdate
+      - timeline
+      - isDelayed
+      properties:
+        id: {type: string}
+        orderId: {type: string}
+        orderReference: {type: string}
+        status: {$ref: '#/components/schemas/SellerDeliveryStatus'}
+        coordinates:
+          $ref: '#/components/schemas/SellerCoordinates'
+        initialCoordinates:
+          $ref: '#/components/schemas/SellerCoordinates'
+        targetCoordinates:
+          $ref: '#/components/schemas/SellerCoordinates'
+        heading: {type: number, minimum: 0, maximum: 360}
+        destination:
+          type: object
+          required: [recipientName, phone, street, district, city]
+          properties:
+            recipientName: {type: string}
+            phone: {type: string}
+            street: {type: string}
+            district: {type: string}
+            city: {type: string}
+            postalCode: {type: string}
+            instructions: {type: string}
+        driver:
+          type: object
+          nullable: true
+          required: [id, name, phone, vehicleType, rating]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            phone: {type: string}
+            vehicleType: {type: string, enum: [motorcycle, van, truck, bicycle]}
+            vehiclePlate: {type: string}
+            rating: {type: number, minimum: 0, maximum: 5}
+            avatarUrl: {type: string, format: uri}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, name, qty, price]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              qty: {type: integer, minimum: 1}
+              price: {type: number, minimum: 0}
+              image: {type: string, format: uri}
+        totalAmount: {type: number, minimum: 0}
+        paymentMethod: {type: string, enum: [mvola, orange_money, card, cod]}
+        deliveryMethod: {type: string, enum: [express, standard]}
+        dispatchedAt: {type: string, format: date-time}
+        eta: {type: string, format: date-time, nullable: true}
+        estimatedArrival: {type: string, format: date-time, nullable: true}
+        deliveredAt: {type: string, format: date-time}
+        lastUpdate: {type: string, format: date-time}
+        timeline:
+          type: array
+          items:
+            type: object
+            required: [status, timestamp, label]
+            properties:
+              status:
+                oneOf:
+                - {$ref: '#/components/schemas/SellerDeliveryStatus'}
+                - type: string
+                  enum: [order_created]
+              timestamp: {type: string, format: date-time}
+              label: {type: string}
+              description: {type: string}
+              location: {type: string}
+        isDelayed: {type: boolean}
+        delayReason: {type: string}
+        events:
+          type: array
+          items: {$ref: '#/components/schemas/SellerDeliveryEvent'}
+
+    SellerCoordinates:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: {type: number, format: double, minimum: -90, maximum: 90}
+        lng: {type: number, format: double, minimum: -180, maximum: 180}
+
+    SellerDeliverySummary:
+      type: object
+      required: [totalActive, awaitingDispatch, inTransit, deliveredToday, delayed]
+      properties:
+        totalActive: {type: integer, minimum: 0}
+        awaitingDispatch: {type: integer, minimum: 0}
+        inTransit: {type: integer, minimum: 0}
+        deliveredToday: {type: integer, minimum: 0}
+        delayed: {type: integer, minimum: 0}
+
+    SellerDeliveryList:
+      type: object
+      required: [data, meta, summary]
+      properties:
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/SellerDelivery'}
+        meta: {$ref: '#/components/schemas/PaginationMeta'}
+        summary: {$ref: '#/components/schemas/SellerDeliverySummary'}
+
+    SellerSubscriptionPlan:
+      type: object
+      required: [id, name, price, currency]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        price: {type: number, minimum: 0}
+        currency: {type: string, example: MGA}
+        billingInterval: {type: string, enum: [monthly, yearly], nullable: true}
+        features:
+          type: array
+          items: {type: string}
+
+    SellerSubscription:
+      type: object
+      required: [planId, status]
+      properties:
+        planId: {type: string}
+        planName: {type: string}
+        status: {type: string, enum: [active, trialing, past_due, cancelled, free]}
+        billingInterval: {type: string, enum: [monthly, yearly], nullable: true}
+        currentPeriodEnd: {type: string, format: date-time, nullable: true}
+        cancelAtPeriodEnd: {type: boolean, default: false}
+
+    SellerSubscriptionChange:
+      type: object
+      required: [planId]
+      properties:
+        planId: {type: string}
+        billingInterval: {type: string, enum: [monthly, yearly]}
+
+    SellerSubscriptionUpdateRequest:
+      oneOf:
+        - type: object
+          required: [planId]
+          properties:
+            planId: {type: string}
+            billingInterval: {type: string, enum: [monthly, yearly]}
+        - type: object
+          required: [cancelAtPeriodEnd]
+          properties:
+            cancelAtPeriodEnd: {type: boolean, enum: [true]}
+
+    SellerProductReviewUpdate:
+      type: object
+      required: [moderationStatus]
+      additionalProperties: false
+      properties:
+        moderationStatus: {type: string, enum: [pending]}
+
+    SubscriptionCheckout:
+      type: object
+      required: [checkoutUrl, expiresAt]
+      properties:
+        checkoutUrl: {type: string, format: uri}
+        expiresAt: {type: string, format: date-time}
+
+    SellerAIChatRequest:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role: {type: string, enum: [user, assistant]}
+              content: {type: string}
+        templateId: {type: string, nullable: true}
+
+    SellerAIChatResponse:
+      type: object
+      required: [role, content]
+      properties:
+        role: {type: string, enum: [assistant]}
+        content: {type: string}
+
+    ProductStudioAIRequest:
+      type: object
+      required: [system, messages, stream]
+      properties:
+        model: {type: string, nullable: true}
+        system: {type: string}
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role: {type: string, enum: [user, assistant]}
+              content: {type: string}
+              attachments:
+                type: array
+                items: {$ref: '#/components/schemas/ProductStudioAIAttachment'}
+        maxTokens: {type: integer, minimum: 1, nullable: true}
+        stream: {type: boolean}
+
+    ProductStudioAIAttachment:
+      type: object
+      required: [name, mimeType, dataUrl]
+      properties:
+        name: {type: string}
+        mimeType: {type: string, enum: [image/jpeg, image/png, image/webp, image/gif]}
+        dataUrl: {type: string, format: data-url}
+
+    ProductStudioAIResponse:
+      type: object
+      properties:
+        content: {type: string}
+        finishReason: {type: string, nullable: true}
+
+    SellerAutomation:
+      type: object
+      required: [id, name, trigger, action, status]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        trigger: {type: string, enum: [low-stock, out-of-stock, delivery]}
+        action: {type: string, enum: [notify, restock]}
+        status: {type: string, enum: [active, inactive, draft]}
+        plan: {type: string, nullable: true}
+
+    SellerAutomationInput:
+      type: object
+      required: [name, trigger, action]
+      properties:
+        name: {type: string}
+        description: {type: string, nullable: true}
+        trigger: {type: string, enum: [low-stock, out-of-stock, delivery]}
+        action: {type: string, enum: [notify, restock]}
+        status: {type: string, enum: [active, inactive, draft]}
+        plan: {type: string, nullable: true}
+
+    SellerTeamRole:
+      type: string
+      enum: [manager, packer, accountant]
+
+    SellerTeamMember:
+      type: object
+      required: [id, email, role, status]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        name: {type: string, nullable: true}
+        role: {$ref: '#/components/schemas/SellerTeamRole'}
+        status: {type: string, enum: [invited, active]}
+        invitedAt: {type: string, format: date-time, nullable: true}
+
+    SellerTeamInvite:
+      type: object
+      required: [email, role]
+      properties:
+        email: {type: string, format: email}
+        role: {$ref: '#/components/schemas/SellerTeamRole'}
+
+    SellerApiKey:
+      type: object
+      required: [id, label, maskedKey, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        label: {type: string}
+        maskedKey: {type: string}
+        createdAt: {type: string, format: date-time}
+        lastUsedAt: {type: string, format: date-time, nullable: true}
+
+    SellerApiKeySecret:
+      allOf:
+      - $ref: '#/components/schemas/SellerApiKey'
+      - type: object
+        required: [secret]
+        properties:
+          secret: {type: string}
+
+    SellerWebhook:
+      type: object
+      required: [id, url, events, enabled]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string, format: uri}
+        events:
+          type: array
+          items: {type: string}
+        enabled: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        lastDeliveryAt: {type: string, format: date-time, nullable: true}
+
+    SellerWebhookInput:
+      type: object
+      required: [url, events]
+      properties:
+        url: {type: string, format: uri}
+        events:
+          type: array
+          minItems: 1
+          items: {type: string}
+        enabled: {type: boolean, default: true}
+
+    SellerIntegrations:
+      type: object
+      properties:
+        whatsappCatalog: {type: boolean}
+        facebookShop: {type: boolean}
+        odooErp: {type: boolean}
+
+    SellerShippingSettings:
+      type: object
+      properties:
+        zone1: {type: number, minimum: 0}
+        zone2: {type: number, minimum: 0}
+        zone3: {type: number, minimum: 0}
+        freeShippingThreshold: {type: number, minimum: 0, nullable: true}
+        processingHours: {type: integer, minimum: 0}
+        returnWindowDays: {type: integer, minimum: 0}
+        returnShippingPayer:
+          type: string
+          enum: [seller_if_defective, always_seller, always_buyer]
 
     AdminMetrics:
       type: object
@@ -1056,6 +1774,53 @@ components:
               unitsSold: {type: integer}
               revenue: {type: number}
 
+    AdminStore:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        name: {type: string}
+        logo: {type: string, nullable: true}
+        cover: {type: string, nullable: true}
+        verified: {type: boolean}
+        rating: {type: number, minimum: 0, maximum: 5}
+        productsCount: {type: integer}
+        productIds:
+          type: array
+          items: {type: string, format: uuid}
+        location: {type: string}
+        joinedYear: {type: integer}
+        followersCount: {type: integer}
+        description: {type: string}
+        owner:
+          type: object
+          nullable: true
+          properties:
+            id: {type: string, format: uuid}
+            name: {type: string}
+            firstName: {type: string}
+            lastName: {type: string}
+            email: {type: string, format: email}
+            phone: {type: string, nullable: true}
+            status: {type: string, enum: [active, suspended]}
+            avatarUrl: {type: string, nullable: true}
+            storesCount: {type: integer}
+        reviewsCount: {type: integer}
+        annualRevenue: {type: number}
+        orders:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              buyerId: {type: string, format: uuid}
+              buyerName: {type: string}
+              total: {type: number}
+              storeTotal: {type: number}
+              itemsCount: {type: integer}
+              status: {$ref: '#/components/schemas/OrderStatus'}
+              createdAt: {type: string, format: date-time}
+
     AdminTopSeller:
       type: object
       properties:
@@ -1068,6 +1833,8 @@ components:
         revenue: {type: number}
         ordersCount: {type: integer}
         rating: {type: number, minimum: 0, maximum: 5}
+        followersCount: {type: number, minimum: 0 }
+        subscription: { type: string}
 
     Transaction:
       type: object
@@ -1099,25 +1866,6 @@ components:
               orangeMoney: {type: number}
               card: {type: number}
               cod: {type: number}
-
-    AdminSettings:
-      type: object
-      properties:
-        theme: {$ref: '#/components/schemas/Theme'}
-        lang: {$ref: '#/components/schemas/Lang'}
-        emailNotifications: {type: boolean}
-        pushNotifications: {type: boolean}
-        securityAlerts: {type: boolean}
-
-    AdminNotificationPrefs:
-      type: object
-      properties:
-        sellerApplications: {type: boolean}
-        productModeration: {type: boolean}
-        paymentFailures: {type: boolean}
-        fraudAlerts: {type: boolean}
-        systemAlerts: {type: boolean}
-        userReports: {type: boolean}
 
     AdminOrderCounts:
       type: object
@@ -1151,6 +1899,19 @@ components:
       properties:
         productId: {type: string, format: uuid}
         isFavorite: {type: boolean}
+    FavoriteProduct:
+      type: object
+      required: [id, name, rating, reviewCount, storeName, storeId, image]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        rating: {type: number, minimum: 0, maximum: 5}
+        reviewCount: {type: integer, minimum: 0}
+        storeName: {type: string}
+        storeId: {type: string, format: uuid}
+        image:
+          type: string
+          description: URL of the product image marked as default.
     TrackingPoint:
       type: object
       required:
@@ -1665,11 +2426,52 @@ components:
           type: integer
         pendingProductModeration:
           type: integer
+        totalRevenue:
+          type: number
+        totalOrders:
+          type: integer
+        totalBuyers:
+          type: integer
+        totalSellers:
+          type: integer
+        revenueSeries:
+          type: array
+          items:
+            type: object
+            properties:
+              month: {type: string}
+              revenue: {type: number}
+              sellers: {type: integer}
+              buyers: {type: integer}
+        orderSeries:
+          type: array
+          items:
+            type: object
+            properties:
+              day: {type: string, format: date}
+              orders: {type: integer}
+              sellers: {type: integer}
+              buyers: {type: integer}
+        topSellers:
+          type: array
+          items:
+            type: object
+            properties:
+              sellerId: {type: string, format: uuid}
+              sellerName: {type: string}
+              revenue: {type: number}
+        topCategories:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              percentage: {type: number}
     AuthRefreshResponse:
       type: object
       properties:
         user:
-          $ref: '#/components/schemas/User'
+          $ref: '#/components/schemas/AuthMe'
         expiresAt:
           type: string
           format: date-time
@@ -1696,14 +2498,12 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
 
-
-    
-
 paths:
   /auth/register:
     post:
       tags: [Auth]
       summary: Register a new user
+      security: []
       requestBody:
         required: true
         content:
@@ -1716,28 +2516,40 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                type: object
+                required: [id, role, email, status, createdAt]
+                properties:
+                  id: {type: string, format: uuid}
+                  role: {$ref: '#/components/schemas/UserRole'}
+                  email: {type: string, format: email, nullable: true}
+                  status: {$ref: '#/components/schemas/UserStatus'}
+                  createdAt: {type: string, format: date-time}
+          headers:
+            Set-Cookie:
+              description: Sets the HttpOnly verification_token cookie for account verification.
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/ValidationError'}
         '409': {description: Email already in use}
-        '422': {$ref: '#/components/responses/ValidationError'}
-      security: []
-
+  
   /auth/register/seller:
     post:
       tags: [Auth]
       summary: Submit seller application
-      security: []
+      security:
+        - cookieAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/SellerApplication'}
+            schema: {$ref: '#/components/schemas/SellerApplicationRequest'}
       responses:
         '201':
           description: Seller application submitted
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SellerApplication'}
-        '409': {description: Email already in use}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: A seller application already exists for this account}
         '422': {$ref: '#/components/responses/ValidationError'}
 
   /auth/login:
@@ -1755,33 +2567,46 @@ paths:
           description: Authentication successful
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
+              schema: {$ref: '#/components/schemas/AuthLoginUser'}
           headers:
             Set-Cookie:
-              description: Sets access_token and refresh_token as Secure, HttpOnly cookies. remember=true may extend 
-                refresh lifetime.
+              description: Sets HttpOnly, SameSite=Lax access_token and refresh_token cookies; Secure is enabled in production. remember=true may extend refresh lifetime.
               schema:
                 type: array
                 items:
                   type: string
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: The account's email or phone identifier has not been verified.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                emailNotVerified:
+                  value:
+                    error: {code: EMAIL_NOT_VERIFIED, message: Email address is not verified}
+                phoneNotVerified:
+                  value:
+                    error: {code: PHONE_NOT_VERIFIED, message: Phone number is not verified}
 
   /auth/me:
     get:
       tags: [Auth]
       summary: Get current user
+      security: [{cookieAuth: []}]
       responses:
         '200':
           description: Current user
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
+              schema: {$ref: '#/components/schemas/AuthMe'}
         '401': {$ref: '#/components/responses/Unauthorized'}
 
   /auth/forgot-password:
     post:
       tags: [Auth]
       summary: Request password reset
+      description: When the identifier matches an account, the response sets a verification_token cookie for the password-reset flow.
       security: []
       requestBody:
         required: true
@@ -1789,12 +2614,132 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/ForgotPasswordRequest'}
       responses:
-        '202': {description: Password reset request accepted}
+        '202':
+          description: Password reset request accepted
+          headers:
+            Set-Cookie:
+              description: Verification-session cookie, set when the identifier matches an account.
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string, example: Password reset code has been sent.}
+        '400': {$ref: '#/components/responses/ValidationError'}
+
+  /auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Reset the account password with a verification code
+      security:
+        - verificationCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '200':
+          description: Password reset successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string, example: Password reset successfully}
+        '400': {description: Invalid or expired verification code}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+      x-csrf-required: true
+
+  /api/novamarket-ai:
+    post:
+      tags: [Seller - AI]
+      summary: Generate a Product Studio AI response
+      description: >-
+        External integration used by the Seller Product Studio. The origin is configured through
+        VITE_AI_API_ORIGIN and is not proxied by Nova API Gateway.
+      servers:
+      - url: https://{aiApiHost}
+        variables:
+          aiApiHost:
+            default: api.novamarket.mg
+            description: Host configured by VITE_AI_API_ORIGIN.
+      x-origin-config: VITE_AI_API_ORIGIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProductStudioAIRequest'}
+      responses:
+        '200':
+          description: Generated response; streamed when stream is true
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductStudioAIResponse'}
+            text/event-stream:
+              schema:
+                type: string
+                description: Server-sent event stream of generated content chunks
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+
+  /auth/email/send-verification:
+    post:
+      tags: [Auth]
+      summary: Send an email verification code
+      description: Sends a verification code to the account associated with the email address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+      responses:
+        '204':
+          description: Verification request accepted; the code is not returned.
+          headers:
+            Set-Cookie:
+              description: HttpOnly verification_token cookie for the email verification flow.
+              schema: {type: string}
+
+  /auth/{channel}/resend-verification:
+    post:
+      tags: [Auth]
+      summary: Resend a verification code
+      description: Resends a code to the account's registered email address or phone number.
+      security:
+        - verificationCookie: []
+          csrfToken: []
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema: {type: string, enum: [email, phone]}
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '204': {description: Verification code queued}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 
   /auth/email/verify:
     post:
       tags: [Auth]
       summary: Verify email address
+      security:
+        - verificationCookie: []
       requestBody:
         required: true
         content:
@@ -1803,24 +2748,36 @@ paths:
       responses:
         '204': {description: Email verified}
         '400': {description: Invalid or expired verification code}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+
+
 
   /auth/phone/send-verification:
     post:
       tags: [Auth]
       summary: Send phone verification code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: {type: string, minLength: 1}
       responses:
-        '204': {description: Verification sent}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+        '204':
+          description: Verification request accepted; the OTP is not returned by auth-service.
+          headers:
+            Set-Cookie:
+              description: HttpOnly verification_token cookie for the phone verification flow.
+              schema: {type: string}
 
   /auth/phone/verify:
     post:
       tags: [Auth]
       summary: Verify phone number
+      security:
+        - verificationCookie: []
       requestBody:
         required: true
         content:
@@ -1829,9 +2786,62 @@ paths:
       responses:
         '204': {description: Phone verified}
         '400': {description: Invalid or expired verification code}
+
+  /auth/sudo:
+    post:
+      tags: [Auth]
+      summary: Send a sudo-mode verification code
+      description: Sends a security verification code by email or phone before a sensitive action.
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: {type: string, enum: [email, phone, totp, recovery_code]}
+      responses:
+        '204': {description: Sudo verification code sent}
+        '400': {description: Unsupported verification channel}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {description: Too many verification code requests}
       x-csrf-required: true
       parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+        - $ref: '#/components/parameters/CsrfHeader'
+
+  /auth/sudo/verify:
+    post:
+      tags: [Auth]
+      summary: Verify a sudo-mode code
+      description: Verifies the one-time code required for a sensitive action.
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method, code]
+              properties:
+                method: {type: string, enum: [email, phone, totp, recovery_code]}
+                code: {type: string, minLength: 6, maxLength: 8}
+      responses:
+        '204': {description: Sudo verification accepted}
+        '400': {description: Invalid or expired verification code}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+      x-csrf-required: true
+
+
 
 ### ACCOUNT
 
@@ -1848,6 +2858,8 @@ paths:
     patch:
       tags: [Account]
       summary: Update current account profile
+      security:
+        - sudoMode: []
       requestBody:
         required: true
         content:
@@ -1863,41 +2875,29 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /account/email:
-    patch:
+  /account/profile/verify:
+    post:
       tags: [Account]
-      summary: Change account email
+      summary: Verify a pending email or phone change
+      security:
+        - cookieAuth: []
+          csrfToken: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/ChangeEmailRequest'}
+            schema:
+              type: object
+              required: [code, channel]
+              properties:
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                channel: {type: string, enum: [email, phone]}
       responses:
-        '200':
-          description: Email change requested
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/User'}
-        '409': {description: Email already in use}
+        '204': {description: Contact change verified}
+        '400': {description: Invalid or expired verification code}
       x-csrf-required: true
       parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
-  /account/password:
-    patch:
-      tags: [Account]
-      summary: Change account password
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ChangePasswordRequest'}
-      responses:
-        '204': {description: Password changed}
-        '400': {description: Current password is invalid}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+        - $ref: '#/components/parameters/CsrfHeader'
 
   /account/security:
     get:
@@ -1910,10 +2910,12 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SecuritySettings'}
 
-  /account/2fa/setup:
+  /account/2fa:
     post:
       tags: [Account]
       summary: Create 2FA setup secret
+      security:
+        - sudoMode: []
       responses:
         '200':
           description: 2FA setup data
@@ -1923,6 +2925,17 @@ paths:
       x-csrf-required: true
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
+    delete:
+      tags: [Account]
+      summary: Disable 2FA
+      security:
+        - sudoMode: []
+      responses:
+        '204': {description: 2FA disabled}
+      x-csrf-required: true
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+
 
   /account/2fa/verify:
     post:
@@ -1943,25 +2956,12 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /account/2fa/disable:
-    post:
-      tags: [Account]
-      summary: Disable 2FA
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/VerificationCodeRequest'}
-      responses:
-        '204': {description: 2FA disabled}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
   /account/2fa/recovery-codes:
     post:
       tags: [Account]
       summary: Regenerate recovery codes
+      security:
+        - sudoMode: []
       responses:
         '200':
           description: New recovery codes
@@ -2015,7 +3015,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PrivacySettings'}
-    patch:
+    put:
       tags: [Account]
       summary: Update privacy settings
       requestBody:
@@ -2080,8 +3080,16 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/Notification'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
+    patch:
+      tags: [Account]
+      summary: Mark all current account notifications as read
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '204': {description: Notifications marked as read}
+      x-csrf-required: true
 
-  /account/notifications/{id}/read:
+  /account/notifications/{id}:
     patch:
       tags: [Account]
       summary: Mark notification as read
@@ -2091,18 +3099,6 @@ paths:
       responses:
         '204': {description: Notification marked as read}
       x-csrf-required: true
-
-  /account/notifications/read-all:
-    post:
-      tags: [Account]
-      summary: Mark all notifications as read
-      responses:
-        '204': {description: Notifications marked as read}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
-  /account/notifications/{id}:
     delete:
       tags: [Account]
       summary: Delete notification
@@ -2118,10 +3114,20 @@ paths:
       tags: [Account]
       summary: Request a personal data export
       responses:
-        '202': {description: Export request accepted}
+        '202':
+          description: Export request accepted
+        '401':
+          description: Authentication required
+        '403':
+          description: CSRF validation failed
+        '409':
+          description: An export is already being generated
+        '429':
+          description: Too many export requests
       x-csrf-required: true
       parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+        - $ref: '#/components/parameters/CsrfHeader'
+
     get:
       tags: [Account]
       summary: Download previously generated personal data export
@@ -2130,65 +3136,15 @@ paths:
           description: Export archive
           content:
             application/zip:
-              schema: {type: string, format: binary}
-        '404': {description: Export is not ready}
-
-# Backward-compatible generic profile/settings aliases.
-  /profile:
-    get:
-      tags: [Account]
-      summary: Backward-compatible alias for account profile
-      responses:
-        '200':
-          description: Current profile
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/User'}
-    patch:
-      tags: [Account]
-      summary: Backward-compatible alias for account profile update
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ProfileUpdateRequest'}
-      responses:
-        '200':
-          description: Updated profile
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/User'}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
-  /settings:
-    get:
-      tags: [Account]
-      summary: Backward-compatible alias for buyer preferences
-      responses:
-        '200':
-          description: Buyer preferences
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/BuyerPreferences'}
-    patch:
-      tags: [Account]
-      summary: Backward-compatible alias for buyer preferences update
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/BuyerPreferences'}
-      responses:
-        '200':
-          description: Updated preferences
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/BuyerPreferences'}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required
+        '404':
+          description: No export is available
+        '410':
+          description: Export has expired
 
 ### CATALOG
   /categories:
@@ -2208,16 +3164,16 @@ paths:
   /categories/{id}:
     get:
       tags: [Catalog]
-      summary: Category details
+      summary: Get category metadata and product attributes
       security: []
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       responses:
         '200':
-          description: Category
+          description: Category detail with its product attributes
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Category'}
+              schema: {$ref: '#/components/schemas/CategoryDetails'}
         '404': {$ref: '#/components/responses/NotFound'}
 
   /products:
@@ -2231,12 +3187,6 @@ paths:
       - {$ref: '#/components/parameters/LimitParam'}
       - name: category
         in: query
-        schema: {type: string}
-      - name: sellerId
-        in: query
-        schema: {type: string, format: uuid}
-      - name: storeId
-        in: query
         schema: {type: string, format: uuid}
       - name: minPrice
         in: query
@@ -2244,6 +3194,9 @@ paths:
       - name: maxPrice
         in: query
         schema: {type: number}
+      - name: brand
+        in: query
+        schema: {type: string}
       - name: minRating
         in: query
         schema: {type: number, minimum: 0, maximum: 5}
@@ -2254,7 +3207,7 @@ paths:
         in: query
         schema:
           type: string
-          enum: [relevance, price_asc, price_desc, rating, newest]
+          enum: [relevance, price_asc, price_desc, rating, newest,popularity]
           default: relevance
       responses:
         '200':
@@ -2266,7 +3219,7 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: {$ref: '#/components/schemas/Product'}
+                    items: {$ref: '#/components/schemas/ProductSummary'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
 
   /products/featured:
@@ -2280,13 +3233,10 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    maxItems: 8
-                    items: {$ref: '#/components/schemas/Product'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+                type: array
+                maxItems: 8
+                items:
+                  $ref: '#/components/schemas/ProductSummary'
 
   /products/{id}:
     get:
@@ -2300,7 +3250,7 @@ paths:
           description: Product
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Product'}
+              schema: {$ref: '#/components/schemas/ProductBuyer'}
         '404': {$ref: '#/components/responses/NotFound'}
 
   /products/{id}/related:
@@ -2310,6 +3260,8 @@ paths:
       security: []
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
+      - {$ref: '#/components/parameters/LimitParam'}
+      - {$ref: '#/components/parameters/CursorParam'}
       responses:
         '200':
           description: Related products
@@ -2318,12 +3270,13 @@ paths:
               schema:
                 type: object
                 properties:
-                  sameCategory:
+                  data:
                     type: array
-                    items: {$ref: '#/components/schemas/Product'}
-                  sameSeller:
-                    type: array
-                    items: {$ref: '#/components/schemas/Product'}
+                    items: {$ref: '#/components/schemas/ProductSummary'}
+                  meta:
+                    properties:
+                      nextCursor: {type: string}
+                      hasMore: {type: boolean}
 
   /products/{id}/reviews:
     get:
@@ -2332,8 +3285,8 @@ paths:
       security: []
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
-      - {$ref: '#/components/parameters/PageParam'}
       - {$ref: '#/components/parameters/LimitParam'}
+      - {$ref: '#/components/parameters/CursorParam'}
       - name: rating
         in: query
         schema: {type: string, enum: [all, '1', '2', '3', '4', '5'], default: all}
@@ -2348,14 +3301,17 @@ paths:
                   data:
                     type: array
                     items: {$ref: '#/components/schemas/Review'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+                  meta:
+                    properties:
+                      nextCursor: {type: string}
+                      hasMore: {type: boolean}
                   counts:
                     type: object
                     additionalProperties: {type: integer}
 
     post:
       tags: [Buyer - Reviews]
-      summary: Leave a product review after verified purchase
+      summary: Submit a product review for moderation
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
@@ -2366,10 +3322,11 @@ paths:
             schema: {$ref: '#/components/schemas/ReviewInput'}
       responses:
         '201':
-          description: Review created
+          description: Review accepted for moderation after delivered-purchase verification
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Review'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
       x-csrf-required: true
 
@@ -2384,13 +3341,9 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    maxItems: 6
-                    items: {$ref: '#/components/schemas/Store'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+                type: array
+                maxItems: 6
+                items: {$ref: '#/components/schemas/StoreSummary'}
 
   /stores:
     get:
@@ -2401,9 +3354,6 @@ paths:
       - {$ref: '#/components/parameters/SearchParam'}
       - {$ref: '#/components/parameters/PageParam'}
       - {$ref: '#/components/parameters/LimitParam'}
-      - name: verified
-        in: query
-        schema: {type: boolean}
       - name: location
         in: query
         schema: {type: string}
@@ -2417,7 +3367,7 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: {$ref: '#/components/schemas/Store'}
+                    items: {$ref: '#/components/schemas/StoreSummary'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
 
   /stores/{id}:
@@ -2442,8 +3392,8 @@ paths:
       security: []
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
-      - {$ref: '#/components/parameters/PageParam'}
       - {$ref: '#/components/parameters/LimitParam'}
+      - {$ref: '#/components/parameters/CursorParam'}
       responses:
         '200':
           description: Store products
@@ -2454,8 +3404,11 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: {$ref: '#/components/schemas/Product'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+                    items: {$ref: '#/components/schemas/ProductSummary'}
+                  meta:
+                    properties:
+                      nextCursor: {type: string}
+                      hasMore: {type: boolean}
 
   /stores/{id}/reviews:
     get:
@@ -2480,30 +3433,13 @@ paths:
                   data:
                     type: array
                     items: {$ref: '#/components/schemas/Review'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+                  meta:
+                    properties:
+                      nextCursor: {type: string}
+                      hasMore: {type: boolean}
                   counts:
                     type: object
                     additionalProperties: {type: integer}
-
-  /stores/{id}/follow:
-    post:
-      tags: [Buyer - Favorites]
-      summary: Follow a store
-      parameters:
-      - {$ref: '#/components/parameters/IdParam'}
-      - $ref: '#/components/parameters/CsrfHeader'
-      responses:
-        '204': {description: Store followed}
-      x-csrf-required: true
-    delete:
-      tags: [Buyer - Favorites]
-      summary: Unfollow a store
-      parameters:
-      - {$ref: '#/components/parameters/IdParam'}
-      - $ref: '#/components/parameters/CsrfHeader'
-      responses:
-        '204': {description: Store unfollowed}
-      x-csrf-required: true
 
 ### BUYER
   /buyer/profile:
@@ -2515,9 +3451,9 @@ paths:
           description: Buyer profile
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
+              schema: {$ref: '#/components/schemas/BuyerProfile'}
 
-  /buyer/addresses:
+  /buyer/profile/addresses:
     get:
       tags: [Buyer - Profile & Settings]
       summary: List buyer addresses
@@ -2547,10 +3483,10 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /buyer/addresses/{id}:
+  /buyer/profile/addresses/{id}:
     patch:
       tags: [Buyer - Profile & Settings]
-      summary: Update delivery address
+      summary: Partially update delivery address, including default selection
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
@@ -2558,7 +3494,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/Address'}
+            schema: {$ref: '#/components/schemas/AddressUpdateRequest'}
       responses:
         '200':
           description: Updated address
@@ -2574,17 +3510,6 @@ paths:
       - $ref: '#/components/parameters/CsrfHeader'
       responses:
         '204': {description: Address deleted}
-      x-csrf-required: true
-
-  /buyer/addresses/{id}/default:
-    patch:
-      tags: [Buyer - Profile & Settings]
-      summary: Set default delivery address
-      parameters:
-      - {$ref: '#/components/parameters/IdParam'}
-      - $ref: '#/components/parameters/CsrfHeader'
-      responses:
-        '204': {description: Default address updated}
       x-csrf-required: true
 
   /buyer/payment-methods:
@@ -2606,7 +3531,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/AddPaymentMethodRequest'}
+            schema: {$ref: '#/components/schemas/CreatePaymentMethodRequest'}
       responses:
         '201':
           description: Payment method created
@@ -2617,10 +3542,10 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /buyer/payment-methods/{id}:
-    patch:
+  /buyer/payment-methods/{id}/confirm:
+    post:
       tags: [Buyer - Profile & Settings]
-      summary: Update payment method
+      summary: Confirm a phone payment method with its verification code
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
@@ -2628,13 +3553,33 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/AddPaymentMethodRequest'}
+            schema: {$ref: '#/components/schemas/ConfirmPhonePaymentMethodRequest'}
+      responses:
+        '200': {description: Phone payment method verified}
+        '400': {description: Verification code is invalid or malformed}
+        '401': {description: Authentication is required or the code is invalid}
+        '404': {description: Payment method not found for the authenticated buyer}
+      x-csrf-required: true
+
+  /buyer/payment-methods/{id}:
+    patch:
+      tags: [Buyer - Profile & Settings]
+      summary: Partially update a saved payment method, including default selection
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PatchPaymentMethodRequest'}
       responses:
         '200':
           description: Payment method updated
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PaymentMethod'}
+        '404': {description: Payment method not found for the authenticated buyer}
       x-csrf-required: true
     delete:
       tags: [Buyer - Profile & Settings]
@@ -2644,17 +3589,6 @@ paths:
       - $ref: '#/components/parameters/CsrfHeader'
       responses:
         '204': {description: Payment method removed}
-      x-csrf-required: true
-
-  /buyer/payment-methods/{id}/default:
-    patch:
-      tags: [Buyer - Profile & Settings]
-      summary: Set default payment method
-      parameters:
-      - {$ref: '#/components/parameters/IdParam'}
-      - $ref: '#/components/parameters/CsrfHeader'
-      responses:
-        '204': {description: Default payment method updated}
       x-csrf-required: true
 
   /buyer/preferences:
@@ -2685,34 +3619,6 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /buyer/notifications/preferences:
-    get:
-      tags: [Buyer - Profile & Settings]
-      summary: Get buyer notification preferences
-      responses:
-        '200':
-          description: Notification preferences
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/NotificationPrefs'}
-    patch:
-      tags: [Buyer - Profile & Settings]
-      summary: Update buyer notification preferences
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/NotificationPrefs'}
-      responses:
-        '200':
-          description: Updated notification preferences
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/NotificationPrefs'}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
   /cart:
     get:
       tags: [Buyer - Cart]
@@ -2723,6 +3629,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Cart'}
+              
     delete:
       tags: [Buyer - Cart]
       summary: Clear cart
@@ -2742,11 +3649,11 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/CartItemInput'}
       responses:
-        '200':
-          description: Updated cart
+        '201':
+          description: Cart item added
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Cart'}
+              schema: {$ref: '#/components/schemas/CartItem'}
         '409': {description: Insufficient stock}
       x-csrf-required: true
       parameters:
@@ -2772,7 +3679,7 @@ paths:
           description: Updated cart
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Cart'}
+              schema: {$ref: '#/components/schemas/CartItem'}
       x-csrf-required: true
     delete:
       tags: [Buyer - Cart]
@@ -2784,11 +3691,8 @@ paths:
         schema: {type: string, format: uuid}
       - $ref: '#/components/parameters/CsrfHeader'
       responses:
-        '200':
-          description: Updated cart
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Cart'}
+        '204':
+          description: item deleted successfully
       x-csrf-required: true
 
   /checkout:
@@ -2851,40 +3755,45 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Order'}
         '404': {$ref: '#/components/responses/NotFound'}
-
-  /orders/{id}/cancel:
-    post:
+    patch:
       tags: [Buyer - Checkout & Orders]
-      summary: Cancel eligible order
+      summary: Cancel an eligible order by updating its state
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CancelOrderRequest'}
       responses:
         '200':
-          description: Cancelled order
+          description: Order cancelled
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Order'}
         '409': {description: Order is no longer cancellable}
       x-csrf-required: true
 
-  /favorites/products:
+  /buyer/favorites/products:
     get:
       tags: [Buyer - Favorites]
       summary: List favorite products
+      x-required-roles: [buyer]
       responses:
         '200':
-          description: Favorite products
+          description: Favorite products with display details from the product service
           content:
             application/json:
               schema:
                 type: array
-                items: {$ref: '#/components/schemas/Product'}
+                items: {$ref: '#/components/schemas/FavoriteProduct'}
 
-  /favorites/products/{productId}:
+  /buyer/favorites/products/{productId}:
     post:
       tags: [Buyer - Favorites]
       summary: Add product to favorites
+      x-required-roles: [buyer]
       parameters:
       - name: productId
         in: path
@@ -2901,6 +3810,7 @@ paths:
     delete:
       tags: [Buyer - Favorites]
       summary: Remove product from favorites
+      x-required-roles: [buyer]
       parameters:
       - name: productId
         in: path
@@ -2915,10 +3825,11 @@ paths:
               schema: {$ref: '#/components/schemas/FavoriteToggleResponse'}
       x-csrf-required: true
 
-  /favorites/stores:
+  /buyer/favorites/stores:
     get:
       tags: [Buyer - Favorites]
       summary: List followed stores
+      x-required-roles: [buyer]
       responses:
         '200':
           description: Followed stores
@@ -2927,6 +3838,28 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Store'}
+
+  /buyer/favorites/stores/{storeId}:
+    parameters:
+    - name: storeId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    - $ref: '#/components/parameters/CsrfHeader'
+    post:
+      tags: [Buyer - Favorites]
+      summary: Follow a store
+      x-required-roles: [buyer]
+      responses:
+        '204': {description: Store followed}
+      x-csrf-required: true
+    delete:
+      tags: [Buyer - Favorites]
+      summary: Unfollow a store
+      x-required-roles: [buyer]
+      responses:
+        '204': {description: Store unfollowed}
+      x-csrf-required: true
 
 
 ### SELLER
@@ -2940,7 +3873,7 @@ paths:
           description: Seller profile
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
+              schema: {$ref: '#/components/schemas/SellerProfile'}
     patch:
       tags: [Seller - Profile & Settings]
       summary: Update seller profile
@@ -2954,12 +3887,25 @@ paths:
           description: Updated seller profile
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
+              schema: {$ref: '#/components/schemas/SellerProfile'}
       x-csrf-required: true
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /seller/business:
+  /seller/stores:
+    get:
+      tags: [Seller - Store]
+      summary: List stores owned by the current seller
+      responses:
+        '200':
+          description: Seller stores
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/StoreSettings'}
+
+  /seller/store/{id}:
     get:
       tags: [Seller - Profile & Settings]
       summary: Get business profile
@@ -2968,7 +3914,7 @@ paths:
           description: Business profile
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Store'}
+              schema: {$ref: '#/components/schemas/StoreSettings'}
     patch:
       tags: [Seller - Profile & Settings]
       summary: Update business profile
@@ -2976,7 +3922,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/Store'}
+            schema: {$ref: '#/components/schemas/StoreSettingUpdate'}
       responses:
         '200':
           description: Updated business profile
@@ -3020,6 +3966,7 @@ paths:
       x-csrf-required: true
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
+
   /seller/settings:
     get:
       tags: [Seller - Profile & Settings]
@@ -3048,33 +3995,34 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfHeader'
 
-  /seller/notifications/preferences:
+  /seller/settings/shipping:
     get:
-      tags: [Seller - Profile & Settings]
-      summary: Get seller notification preferences
+      tags: [Seller - Shipping]
+      summary: Get seller shipping and returns settings
       responses:
         '200':
-          description: Seller notification preferences
+          description: Seller shipping and returns settings
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/SellerNotificationPrefs'}
+              schema: {$ref: '#/components/schemas/SellerShippingSettings'}
     patch:
-      tags: [Seller - Profile & Settings]
-      summary: Update seller notification preferences
+      tags: [Seller - Shipping]
+      summary: Update seller shipping and returns settings
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/SellerNotificationPrefs'}
+            schema: {$ref: '#/components/schemas/SellerShippingSettings'}
       responses:
         '200':
-          description: Updated seller notification preferences
+          description: Updated seller shipping and returns settings
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/SellerNotificationPrefs'}
+              schema: {$ref: '#/components/schemas/SellerShippingSettings'}
       x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
+
   /seller/store/policies:
     get:
       tags: [Seller - Store]
@@ -3103,17 +4051,6 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/StorePolicies'}
       x-csrf-required: true
-
-  /seller/balance:
-    get:
-      tags: [Seller - Payments & Payouts]
-      summary: Get seller balance
-      responses:
-        '200':
-          description: Seller balance
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SellerBalance'}
 
   /seller/payout-methods:
     get:
@@ -3156,7 +4093,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/SellerPayoutMethodInput'}
+            schema: {$ref: '#/components/schemas/SellerPayoutMethodUpdate'}
       responses:
         '200':
           description: Updated payout method
@@ -3196,19 +4133,50 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/Payout'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
-
-  /seller/payouts/{id}:
-    get:
+    post:
       tags: [Seller - Payments & Payouts]
-      summary: Get payout details
+      summary: Request a seller payout
+      description: Transfer a specific amount from the seller's available balance to a selected payout method.
       parameters:
-      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - payoutMethodId
+                - amount
+              properties:
+                payoutMethodId:
+                  type: string
+                  format: uuid
+                  description: ID of the seller's registered PayoutMethod
+                  example: "550e8400-e29b-41d4-a716-446655440000"
+                amount:
+                  type: number
+                  format: double
+                  description: Exact payout amount in the account's currency
+                  example: 125000.00
       responses:
-        '200':
-          description: Payout
+        '201':
+          description: Payout request created
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Payout'}
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Payout'
+        '400':
+          description: Invalid amount, unavailable balance, or invalid payout method
+        '401':
+          description: Unauthorized
+        '404':
+          description: Payout method not found
+        '409':
+          description: Insufficient available balance or conflicting payout request
 
   /seller/dashboard:
     get:
@@ -3229,12 +4197,21 @@ paths:
       - {$ref: '#/components/parameters/SearchParam'}
       - {$ref: '#/components/parameters/PageParam'}
       - {$ref: '#/components/parameters/LimitParam'}
-      - name: storeId
+      - name: LowStock
+        in: query
+        schema: {type: boolean}
+      - name: OutOfStock
+        in: query
+        schema: {type: boolean}
+      - name: categoryId
         in: query
         schema: {type: string, format: uuid}
       - name: status
         in: query
-        schema: {type: string, enum: [draft, active, inactive, pending, approved, rejected]}
+        schema: {type: string, enum: [active, inactive,]}
+      - name: moderationStatus
+        in: query
+        schema: {type: string, enum: [draft,  pending, approved, rejected]}
       responses:
         '200':
           description: Seller products
@@ -3245,37 +4222,47 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: {$ref: '#/components/schemas/Product'}
+                    items: {$ref: '#/components/schemas/SellerProductSummary'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
-                  lowStock:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Product'
-                  outOfStock:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Product'
 
     post:
       tags: [Seller - Products]
-      summary: Create product
+      summary: Create one product as a moderation draft
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: array
-              items: {$ref: '#/components/schemas/ProductInput'}
-          multipart/form-data:
             schema: {$ref: '#/components/schemas/ProductInput'}
       responses:
         '201':
-          description: Product created
+          description: Product created with moderationStatus draft
           content:
             application/json:
-              schema:
-                type: array
-                items: {$ref: '#/components/schemas/Product'}
+              schema: {$ref: '#/components/schemas/Product'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+      x-csrf-required: true
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+
+  /seller/products/images:
+    post:
+      tags: [Seller - Products]
+      summary: Upload a seller product image to persistent media storage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: url}
+      responses:
+        '201':
+          description: Image uploaded
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductImageUploadResponse'}
         '422': {$ref: '#/components/responses/ValidationError'}
       x-csrf-required: true
       parameters:
@@ -3312,6 +4299,24 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Product'}
       x-csrf-required: true
+    patch:
+      tags: [Seller - Products]
+      summary: Submit a seller product for moderation by updating its state
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerProductReviewUpdate'}
+      responses:
+        '204':
+          description: Product submitted with moderationStatus pending
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Product is not in draft or rejected state}
+        '422': {$ref: '#/components/responses/ValidationError'}
+      x-csrf-required: true
     delete:
       tags: [Seller - Products]
       summary: Delete seller product
@@ -3322,7 +4327,6 @@ paths:
         '204': {description: Product deleted}
       x-csrf-required: true
 
-  /seller/products/{id}/duplicate:
     post:
       tags: [Seller - Products]
       summary: Duplicate seller product
@@ -3337,7 +4341,7 @@ paths:
               schema: {$ref: '#/components/schemas/Product'}
       x-csrf-required: true
 
-  /seller/inventory:
+  /seller/products/inventory:
     get:
       tags: [Seller - Inventory]
       summary: List seller inventory
@@ -3345,12 +4349,9 @@ paths:
       - {$ref: '#/components/parameters/SearchParam'}
       - {$ref: '#/components/parameters/PageParam'}
       - {$ref: '#/components/parameters/LimitParam'}
-      - name: storeId
-        in: query
-        schema: {type: string, format: uuid}
       - name: status
         in: query
-        schema: {type: string, enum: [in_stock, low_stock, out_of_stock]}
+        schema: {type: string, enum: [in_stock, low_stock, out_of_stock, critical]}
       responses:
         '200':
           description: Inventory
@@ -3364,7 +4365,7 @@ paths:
                     items: {$ref: '#/components/schemas/InventoryItem'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
 
-  /seller/inventory/{productId}:
+  /seller/products/{productId}/inventory/:
     patch:
       tags: [Seller - Inventory]
       summary: Adjust product stock
@@ -3392,6 +4393,7 @@ paths:
       tags: [Seller - Orders]
       summary: List seller orders
       parameters:
+      - {$ref: '#/components/parameters/SearchParam'}
       - {$ref: '#/components/parameters/PageParam'}
       - {$ref: '#/components/parameters/LimitParam'}
       - name: storeId
@@ -3400,6 +4402,9 @@ paths:
       - name: status
         in: query
         schema: {$ref: '#/components/schemas/OrderStatus'}
+      - name: customerId
+        in: query
+        schema: { type: string, format: uuid}
       responses:
         '200':
           description: Seller orders
@@ -3450,6 +4455,25 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Order'}
+    patch:
+      tags: [Seller - Orders]
+      summary: Update seller order status or fulfillment details
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerOrderUpdate'}
+      responses:
+        '200':
+          description: Updated seller order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        '409': {description: The requested order transition is not allowed}
+      x-csrf-required: true
 
   /seller/analytics:
     get:
@@ -3461,7 +4485,7 @@ paths:
         schema: {type: string, format: uuid}
       - name: period
         in: query
-        schema: {type: string, enum: [today, 7d, 30d, 3m, custom], default: 30d}
+        schema: {type: string, enum: [today, 7d, 30d, 3m, 12m, custom], default: 30d}
       - name: from
         in: query
         schema: {type: string, format: date}
@@ -3475,46 +4499,17 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SellerAnalytics'}
 
-  /seller/reviews:
-    get:
-      tags: [Seller - Reviews]
-      summary: List reviews received by seller
-      parameters:
-      - {$ref: '#/components/parameters/PageParam'}
-      - {$ref: '#/components/parameters/LimitParam'}
-      - name: storeId
-        in: query
-        schema: {type: string, format: uuid}
-      - name: rating
-        in: query
-        schema: {type: integer, minimum: 1, maximum: 5}
-      - name: replied
-        in: query
-        schema: {type: boolean}
-      responses:
-        '200':
-          description: Seller reviews
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items: {$ref: '#/components/schemas/Review'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
-                  averageRating: {type: number}
-                  ratingBreakdown:
-                    type: object
-                    additionalProperties: {type: integer}
-
-  /seller/reviews/{id}/reply:
+  /seller/products/{productId}/reviews/{id}:
     post:
       tags: [Seller - Reviews]
       summary: Reply to review
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
+      - name: productId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
       requestBody:
         required: true
         content:
@@ -3522,7 +4517,6 @@ paths:
             schema:
               type: string
               minLength: 10
-
       responses:
         '200':
           description: Review replied
@@ -3535,12 +4529,6 @@ paths:
     get:
       tags: [Seller - Promotions]
       summary: List seller promotions
-      parameters:
-      - {$ref: '#/components/parameters/PageParam'}
-      - {$ref: '#/components/parameters/LimitParam'}
-      - name: storeId
-        in: query
-        schema: {type: string, format: uuid}
       responses:
         '200':
           description: Seller promotions
@@ -3552,7 +4540,6 @@ paths:
                   data:
                     type: array
                     items: {$ref: '#/components/schemas/Promotion'}
-                  meta: {$ref: '#/components/schemas/PaginationMeta'}
     post:
       tags: [Seller - Promotions]
       summary: Create seller promotion
@@ -3593,6 +4580,8 @@ paths:
     delete:
       tags: [Seller - Promotions]
       summary: Delete seller promotion
+      security:
+        - sudoMode: []
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
@@ -3600,7 +4589,7 @@ paths:
         '204': {description: Promotion deleted}
       x-csrf-required: true
 
-  /seller/customers:
+  /seller/followers:
     get:
       tags: [Seller - Customers]
       summary: List seller customers
@@ -3611,9 +4600,16 @@ paths:
       - name: storeId
         in: query
         schema: {type: string, format: uuid}
+      - name: segment
+        in: query
+        description: Filter customers by seller-defined purchase segment.
+        schema: {type: string, enum: [vip, frequent, new]}
       - name: sort
         in: query
         schema: {type: string, enum: [totalSpent, orders, lastOrder], default: totalSpent}
+      - name: status
+        in: query
+        schema: {type: string, enum: [active, inactive]}
       responses:
         '200':
           description: Seller customers
@@ -3628,107 +4624,395 @@ paths:
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
                   summary:
                     type: object
+                    required: [totalFollowers, activeFollowers, totalSpent, repeatBuyersPct, avgOrderValue]
                     properties:
-                      totalCustomers: {type: integer}
+                      totalFollowers: {type: integer}
+                      activeFollowers: {type: integer}
+                      totalSpent: {type: number}
                       repeatBuyersPct: {type: number}
                       avgOrderValue: {type: number}
 
+  /seller/followers/{id}:
+    get:
+      tags: [Seller - Customers]
+      summary: Get seller customer details
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      responses:
+        '200':
+          description: Seller customer details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  
+  /seller/deliveries:
+    get:
+      tags: [Seller - Deliveries]
+      summary: List deliveries for the seller's orders
+      x-required-roles: [seller]
+      x-authorization-rules:
+        - Return only orders belonging to the authenticated seller.
+      parameters:
+      - {$ref: '#/components/parameters/SearchParam'}
+      - {$ref: '#/components/parameters/PageParam'}
+      - {$ref: '#/components/parameters/LimitParam'}
+      - name: status
+        in: query
+        schema: {$ref: '#/components/schemas/SellerDeliveryStatus'}
+      - name: sortBy
+        in: query
+        schema: {type: string, enum: [updatedAt, eta, status], default: updatedAt}
+      responses:
+        '200':
+          description: Seller deliveries and tracking summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerDeliveryList'}
+
+  /seller/deliveries/{id}:
+    get:
+      tags: [Seller - Deliveries]
+      summary: Get delivery tracking details for a seller order
+      x-required-roles: [seller]
+      x-authorization-rules:
+        - The delivery must belong to the authenticated seller.
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      responses:
+        '200':
+          description: Seller delivery tracking details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerDelivery'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /seller/subscription:
+    get:
+      tags: [Seller - Subscriptions]
+      summary: Get the current seller subscription
+      responses:
+        '200':
+          description: Current subscription, including free-plan state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerSubscription'}
+    patch:
+      tags: [Seller - Subscriptions]
+      summary: Update the seller subscription plan or cancellation state
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerSubscriptionUpdateRequest'}
+      responses:
+        '200':
+          description: Updated seller subscription
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerSubscription'}
+        '409': {description: Plan change cannot be applied in the current subscription state}
+      x-csrf-required: true
+
+  /seller/subscription/plans:
+    get:
+      tags: [Seller - Subscriptions]
+      summary: List plans available to the seller
+      responses:
+        '200':
+          description: Available seller plans
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SellerSubscriptionPlan'}
+
+  /seller/subscription/checkout:
+    post:
+      tags: [Seller - Subscriptions]
+      summary: Start checkout for a paid seller plan
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerSubscriptionChange'}
+      responses:
+        '201':
+          description: Subscription checkout created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubscriptionCheckout'}
+        '409': {description: Checkout is not available for the current subscription}
+      x-csrf-required: true
+
+  /seller/ai/chat:
+    x-gateway-proxy-status: not-configured
+    post:
+      tags: [Seller - AI]
+      summary: Send a message to the seller AI assistant
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerAIChatRequest'}
+      responses:
+        '200':
+          description: Assistant response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerAIChatResponse'}
+      x-csrf-required: true
+
+  /seller/automations:
+    x-gateway-proxy-status: not-configured
+    get:
+      tags: [Seller - AI]
+      summary: List seller automation workflows
+      parameters:
+      - {$ref: '#/components/parameters/PageParam'}
+      - {$ref: '#/components/parameters/LimitParam'}
+      responses:
+        '200':
+          description: Seller automation workflows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/SellerAutomation'}
+                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+    post:
+      tags: [Seller - AI]
+      summary: Create a seller automation workflow
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerAutomationInput'}
+      responses:
+        '201':
+          description: Automation workflow created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerAutomation'}
+      x-csrf-required: true
+
+  /seller/automations/{id}:
+    x-gateway-proxy-status: not-configured
+    patch:
+      tags: [Seller - AI]
+      summary: Update a seller automation workflow
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerAutomationInput'}
+      responses:
+        '200':
+          description: Updated automation workflow
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerAutomation'}
+      x-csrf-required: true
+    delete:
+      tags: [Seller - AI]
+      summary: Delete a seller automation workflow
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '204': {description: Automation workflow deleted}
+      x-csrf-required: true
+
+  /seller/team:
+    x-gateway-proxy-status: not-configured
+    get:
+      tags: [Seller - Team]
+      summary: List seller team members
+      responses:
+        '200':
+          description: Seller team members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SellerTeamMember'}
+    post:
+      tags: [Seller - Team]
+      summary: Invite a seller team member
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerTeamInvite'}
+      responses:
+        '201':
+          description: Team invitation created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerTeamMember'}
+        '409': {description: User is already a member or has a pending invitation}
+      x-csrf-required: true
+
+  /seller/team/{id}:
+    x-gateway-proxy-status: not-configured
+    delete:
+      tags: [Seller - Team]
+      summary: Remove a seller team member
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '204': {description: Team member removed}
+      x-csrf-required: true
+
+  /seller/api-keys:
+    x-gateway-proxy-status: not-configured
+    get:
+      tags: [Seller - Integrations]
+      summary: List seller API key metadata
+      description: Secret key material is returned only once when a key is created or rotated.
+      responses:
+        '200':
+          description: Seller API keys
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SellerApiKey'}
+    post:
+      tags: [Seller - Integrations]
+      summary: Rotate the seller API key
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '201':
+          description: New API key generated; secret shown only in this response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerApiKeySecret'}
+      x-csrf-required: true
+
+  /seller/webhooks:
+    x-gateway-proxy-status: not-configured
+    get:
+      tags: [Seller - Integrations]
+      summary: List seller webhooks
+      responses:
+        '200':
+          description: Seller webhooks
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SellerWebhook'}
+    post:
+      tags: [Seller - Integrations]
+      summary: Register a seller webhook
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerWebhookInput'}
+      responses:
+        '201':
+          description: Seller webhook created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerWebhook'}
+      x-csrf-required: true
+
+  /seller/webhooks/{id}:
+    x-gateway-proxy-status: not-configured
+    patch:
+      tags: [Seller - Integrations]
+      summary: Update a seller webhook
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerWebhookInput'}
+      responses:
+        '200':
+          description: Updated seller webhook
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerWebhook'}
+      x-csrf-required: true
+    delete:
+      tags: [Seller - Integrations]
+      summary: Delete a seller webhook
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '204': {description: Seller webhook deleted}
+      x-csrf-required: true
+
+  /seller/webhooks/{id}/test:
+    x-gateway-proxy-status: not-configured
+    post:
+      tags: [Seller - Integrations]
+      summary: Send a test event to a seller webhook
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '202': {description: Test delivery queued}
+      x-csrf-required: true
+
+  /seller/integrations:
+    x-gateway-proxy-status: not-configured
+    get:
+      tags: [Seller - Integrations]
+      summary: Get seller channel integrations
+      responses:
+        '200':
+          description: Seller channel integrations
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerIntegrations'}
+    patch:
+      tags: [Seller - Integrations]
+      summary: Update seller channel integrations
+      parameters:
+      - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SellerIntegrations'}
+      responses:
+        '200':
+          description: Updated seller channel integrations
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SellerIntegrations'}
+      x-csrf-required: true
+
 ### ADMIN
-  /admin/profile:
-    get:
-      tags: [Admin - Settings]
-      summary: Get admin profile
-      responses:
-        '200':
-          description: Admin profile
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/AdminProfile'}
-    patch:
-      tags: [Admin - Settings]
-      summary: Update admin profile
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ProfileUpdateRequest'}
-      responses:
-        '200':
-          description: Updated admin profile
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/AdminProfile'}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
-  /admin/settings:
-    get:
-      tags: [Admin - Settings]
-      summary: Get personal admin settings
-      responses:
-        '200':
-          description: Admin settings
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/AdminSettings'}
-    patch:
-      tags: [Admin - Settings]
-      summary: Update personal admin settings
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/AdminSettings'}
-      responses:
-        '200':
-          description: Updated admin settings
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/AdminSettings'}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
-  /admin/security:
-    get:
-      tags: [Admin - Settings]
-      summary: Get admin security settings
-      responses:
-        '200':
-          description: Admin security
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/SecuritySettings'}
-
-  /admin/notifications/preferences:
-    get:
-      tags: [Admin - Settings]
-      summary: Get admin notification preferences
-      responses:
-        '200':
-          description: Notification preferences
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/AdminNotificationPrefs'}
-    patch:
-      tags: [Admin - Settings]
-      summary: Update admin notification preferences
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/AdminNotificationPrefs'}
-      responses:
-        '200':
-          description: Updated notification preferences
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/AdminNotificationPrefs'}
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/CsrfHeader'
-
   /admin/dashboard:
     get:
       tags: [Admin - Dashboard]
@@ -3786,6 +5070,13 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/User'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
+                  counts:
+                    type: object
+                    properties:
+                      all: {type: integer}
+                      buyer: {type: integer}
+                      seller: {type: integer}
+                      admin: {type: integer}
 
   /admin/users/{id}:
     get:
@@ -3800,10 +5091,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/User'}
 
-  /admin/users/{id}/status:
-    patch:
+    delete:
       tags: [Admin - Users]
-      summary: Suspend or reactivate user
+      summary: Delete user
       parameters:
       - {$ref: '#/components/parameters/IdParam'}
       - $ref: '#/components/parameters/CsrfHeader'
@@ -3812,15 +5102,97 @@ paths:
         content:
           application/json:
             schema:
-              type: string
-              enum: [active, suspended]
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  description: Reason for deleting the user account
+                  example: "User requested account deletion."
+      responses:
+        '204': {description: User deleted}
+      x-csrf-required: true
+
+  /admin/stores:
+    get:
+      tags: [Admin - Stores]
+      summary: List platform stores
+      x-required-roles: [admin, super_admin]
+      parameters:
+      - {$ref: '#/components/parameters/SearchParam'}
+      - {$ref: '#/components/parameters/PageParam'}
+      - {$ref: '#/components/parameters/LimitParam'}
+      - name: rating
+        in: query
+        schema: { type: string, enum: [all, '5', '4', '3'] }
+      - name: products
+        in: query
+        schema: {type: string, enum: [all, small, medium, large]}
+      - name: followers
+        in: query
+        schema: {type: string, enum: [all, small, medium, large]}
+      - name: revenue
+        in: query
+        schema: {type: string, enum: [all, low, medium, high]}
+      - name: location
+        in: query
+        schema: {type: string}
+      - name: verified
+        in: query
+        schema: {type: string, enum: [all, verified, unverified]}
+      - name: year
+        in: query
+        schema: {type: string}
       responses:
         '200':
-          description: User status updated
+          description: Platform stores
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
-      x-csrf-required: true
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/AdminStore'}
+                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+
+  /admin/stores/{id}:
+    get:
+      tags: [Admin - Stores]
+      summary: Get platform store details
+      x-required-roles: [admin, super_admin]
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      responses:
+        '200':
+          description: Platform store details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminStore'}
+
+  /admin/stores/{id}/orders:
+    get:
+      tags: [Admin - Stores]
+      summary: List orders for a platform store
+      x-required-roles: [admin, super_admin]
+      parameters:
+      - {$ref: '#/components/parameters/IdParam'}
+      - {$ref: '#/components/parameters/PageParam'}
+      - {$ref: '#/components/parameters/LimitParam'}
+      responses:
+        '200':
+          description: Store orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/Order'}
+                  meta: {$ref: '#/components/schemas/PaginationMeta'}
 
   /admin/sellers/applications:
     get:
@@ -3844,6 +5216,21 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/SellerApplication'}
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
+                  counts:
+                    type: object
+                    properties:
+                      all:
+                        type: integer
+                        example: 120
+                      pending:
+                        type: integer
+                        example: 45
+                      approved:
+                        type: integer
+                        example: 60
+                      rejected:
+                        type: integer
+                        example: 15
 
   /admin/sellers/applications/{id}:
     get:
@@ -3887,6 +5274,12 @@ paths:
       - name: status
         in: query
         schema: {type: string, enum: [all, approved, pending, rejected, inactive]}
+      - name: sortBy
+        in: query
+        schema: {type: string, enum: [price, status, submitted]}
+      - name: sortDirection
+        in: query
+        schema: {type: string, enum: [asc, desc]}
       responses:
         '200':
           description: Products for moderation
@@ -3901,16 +5294,23 @@ paths:
                   meta: {$ref: '#/components/schemas/PaginationMeta'}
                   counts:
                     type: object
-                    additionalProperties: {type: integer}
+                    properties:
+                      all: {type: integer}
+                      approved: {type: integer}
+                      pending: {type: integer}
+                      rejected: {type: integer}
       x-required-roles:
       - admin
       - super_admin
+
   /auth/csrf:
     get:
       tags:
       - Auth
-      summary: Get CSRF token
-      security: []
+      summary: Get CSRF token for a verification session
+      description: Returns the CSRF token associated with the verification_token cookie issued by registration, verification-code requests, or password-reset requests.
+      security:
+      - verificationCookie: []
       responses:
         '200':
           description: CSRF token
@@ -3918,6 +5318,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CsrfToken'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/access/csrf:
+    get:
+      tags:
+      - Auth
+      summary: Get CSRF token for an authenticated access session
+      description: Returns the CSRF token required by authenticated account and sudo-mode actions.
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: CSRF token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsrfToken'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /auth/refresh:
     post:
       tags:
@@ -3992,6 +5413,7 @@ paths:
                       $ref: '#/components/schemas/Order'
                   meta:
                     $ref: '#/components/schemas/PaginationMeta'
+                    
   /delivery/orders/{id}:
     get:
       tags:
@@ -4008,7 +5430,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
-  /delivery/orders/{id}/status:
     patch:
       tags:
       - Delivery
@@ -4032,30 +5453,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
-  /delivery/orders/{id}/location:
-    post:
-      tags:
-      - Delivery
-      summary: Publish the current GPS location for a delivery
-      x-required-roles:
-      - delivery
-      x-csrf-required: true
-      parameters:
-      - $ref: '#/components/parameters/IdParam'
-      - $ref: '#/components/parameters/CsrfHeader'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DeliveryLocationUpdate'
-      responses:
-        '200':
-          description: Updated tracking point
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TrackingPoint'
+
   /delivery/orders/{id}/events:
     post:
       tags:
@@ -4080,6 +5478,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeliveryEvent'
+
   /delivery/orders/{id}/tracking:
     get:
       tags:
@@ -4110,7 +5509,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeliveryAgent'
-  /delivery/agents/me/status:
     patch:
       tags:
       - Delivery
@@ -4147,6 +5545,15 @@ paths:
       tags:
       - Buyer - Checkout & Orders
       summary: Get real-time-capable tracking state for an order
+      x-required-roles:
+      - buyer
+      - seller
+      - admin
+      - super_admin
+      x-authorization-rules:
+        - Buyers may access only their own orders.
+        - Sellers may access only orders belonging to their store.
+        - Admins may access any order.
       parameters:
       - $ref: '#/components/parameters/IdParam'
       responses:
@@ -4156,21 +5563,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeliveryTracking'
-  /orders/{id}/tracking/stream:
-    get:
-      tags:
-      - Buyer - Checkout & Orders
-      summary: Subscribe to live order tracking using Server-Sent Events (SSE)
-      parameters:
-      - $ref: '#/components/parameters/IdParam'
-      responses:
-        '200':
-          description: Live SSE stream. Each event contains an OrderTrackingStreamEvent JSON payload.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-                description: SSE stream of OrderTrackingStreamEvent JSON payloads.
   /moderator/products:
     get:
       tags:
@@ -4225,7 +5617,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Product'
-  /moderator/products/{id}/moderation:
+                
     patch:
       tags:
       - Moderator - Products
@@ -4317,7 +5709,6 @@ paths:
                   latestAudit:
                     $ref: '#/components/schemas/InventoryAudit'
                     nullable: true
-  /moderator/inventory/{productId}/audit:
     post:
       tags:
       - Moderator - Inventory
@@ -4480,6 +5871,21 @@ paths:
         in: query
         schema:
           $ref: '#/components/schemas/OrderStatus'
+      - name: paymentMethod
+        in: query
+        schema:
+          type: string
+          enum: [mvola, orange_money, card, cod]
+      - name: sortAmount
+        in: query
+        schema:
+          type: string
+          enum: [asc, desc]
+      - name: sortDate
+        in: query
+        schema:
+          type: string
+          enum: [asc, desc]
       - name: deliveryStatus
         in: query
         schema:
@@ -4516,6 +5922,18 @@ paths:
                       $ref: '#/components/schemas/Order'
                   meta:
                     $ref: '#/components/schemas/PaginationMeta'
+                  counts:
+                    type: object
+                    properties:
+                      all: {type: integer}
+                      pending: {type: integer}
+                      confirmed: {type: integer}
+                      processing: {type: integer}
+                      preparing: {type: integer}
+                      shipped: {type: integer}
+                      delivered: {type: integer}
+                      cancelled: {type: integer}
+                      totalPrice: {type: number}
   /admin/orders/{id}:
     get:
       tags:
@@ -4533,7 +5951,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
-  /admin/orders/{id}/status:
     patch:
       tags:
       - Admin - Orders
@@ -4632,23 +6049,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeliveryTracking'
-  /admin/orders/{id}/tracking/stream:
-    get:
-      tags:
-      - Admin - Orders
-      summary: Subscribe to live order tracking using SSE
-      x-required-roles:
-      - admin
-      - super_admin
-      parameters:
-      - $ref: '#/components/parameters/IdParam'
-      responses:
-        '200':
-          description: Live SSE tracking stream.
-          content:
-            text/event-stream:
-              schema:
-                type: string
   /admin/payments/transactions:
     get:
       tags:
@@ -4670,6 +6070,11 @@ paths:
           - pending
           - failed
           - refunded
+      - name: method
+        in: query
+        schema:
+          type: string
+          enum: [mvola, orange_money, card, cod]
       - $ref: '#/components/parameters/DateFromParam'
       - $ref: '#/components/parameters/DateToParam'
       responses:
@@ -4706,7 +6111,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Transaction'
-  /admin/payments/transactions/{id}/refund:
     post:
       tags:
       - Admin - Payments
@@ -4766,7 +6170,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Product'
-  /admin/products/{id}/moderation:
     patch:
       tags:
       - Admin - Products
@@ -4932,14 +6335,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Promotion'
-  /admin/promotions/{id}/status:
     patch:
-      tags:
-      - Admin - Promotions
-      summary: Enable or disable a promotion
-      x-required-roles:
-      - admin
-      - super_admin
+      tags: [Admin - Promotions]
+      summary: Enable or disable a promotion by updating its state
+      x-required-roles: [admin, super_admin]
       x-csrf-required: true
       parameters:
       - $ref: '#/components/parameters/IdParam'
@@ -4950,21 +6349,18 @@ paths:
           application/json:
             schema:
               type: object
-              required:
-              - status
+              required: [status]
+              additionalProperties: false
               properties:
-                status:
-                  type: string
-                  enum:
-                  - active
-                  - inactive
+                status: {type: string, enum: [active, inactive]}
       responses:
         '200':
-          description: Promotion updated
+          description: Promotion status updated
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Promotion'
+              schema: {$ref: '#/components/schemas/Promotion'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  
   /admin/reviews:
     get:
       tags:
@@ -5002,7 +6398,7 @@ paths:
                       $ref: '#/components/schemas/Review'
                   meta:
                     $ref: '#/components/schemas/PaginationMeta'
-  /admin/reviews/{id}/status:
+  /admin/reviews/{id}:
     patch:
       tags:
       - Admin - Reviews
@@ -5202,7 +6598,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminAccount'
-  /admin/admins/{id}/status:
     patch:
       tags:
       - Admin - Admin Accounts
@@ -5282,15 +6677,32 @@ x-authentication:
   notes: Do not store access or refresh tokens in localStorage/sessionStorage. The frontend must send credentials with 
     requests when using a separate origin.
 x-realtime:
-  orderTracking: GET /orders/{id}/tracking followed by GET /orders/{id}/tracking/stream (SSE)
-  deliveryLocation: POST /delivery/orders/{id}/location
+  orderTracking:
+    snapshot: GET /orders/{id}/tracking
+    websocket: /ws/orders/{id}/tracking
+    clientToServer:
+      role: delivery
+      authorization: The delivery agent must be assigned to the order.
+      payload: '#/components/schemas/DeliveryLocationUpdate'
+      permissions: Publish location updates only; delivery agents do not receive location broadcasts.
+    serverToClient:
+      payload: '#/components/schemas/OrderTrackingStreamEvent'
+      allowedRoles: [buyer, seller, admin, super_admin]
+      authorization:
+        buyer: Only the buyer who owns the order.
+        seller: Only orders belonging to the authenticated seller; the seller can track all of their orders.
+        admin: All orders.
+  adminOrderTracking:
+    websocket: /ws/admin/orders/{id}/tracking
+    allowedRoles: [admin, super_admin]
+    authorization: Admins can track any order.
   platformEvents: GET /admin/events/stream (SSE)
   eventPayload: '#/components/schemas/OrderTrackingStreamEvent'
 x-rbac:
-  buyer: Customer shopping, checkout, orders and reviews
-  seller: Store and own catalog/inventory/order operations
+  buyer: Customer shopping, checkout, orders and reviews; may track only their own orders.
+  seller: Store and own catalog/inventory/order operations; may track all orders belonging to their store.
   moderator: Product moderation and physical inventory audits; cannot delete products
-  delivery: Assigned deliveries, status changes and GPS location publication
-  admin: Platform supervision, seller-application approval, global monitoring and operational moderation
+  delivery: Assigned deliveries, status changes and GPS location publication over the order tracking WebSocket; cannot view location broadcasts
+  admin: Platform supervision, seller-application approval, global monitoring, operational moderation and tracking of all orders
   super_admin: All admin capabilities plus creation/suspension of admin, moderator and delivery accounts and platform 
     settings

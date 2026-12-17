@@ -1,9 +1,9 @@
 import cookie from "@fastify/cookie";
 import type { FastifyInstance } from "fastify";
-import { env } from "../config";
+import { env } from "../config/index.js";
 
-export async function registerCookie(app: FastifyInstance) {
-  await app.register(cookie, {
+export function registerCookie(app: FastifyInstance) {
+  app.register(cookie, {
     secret: env.cookieSecret,
   });
 }

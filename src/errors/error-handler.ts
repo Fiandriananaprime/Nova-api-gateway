@@ -1,9 +1,29 @@
 import type { FastifyError, FastifyInstance } from "fastify";
 import type { Error } from "@Fiandriananaprime/nova_api_type";
+import axios from "axios";
 
 export function registerErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((error: FastifyError, request, reply) => {
     request.log.error(error);
+
+    if (axios.isAxiosError(error)) {
+      const statusCode = error.response?.status ?? 502;
+      const upstreamResponse = error.response?.data;
+
+      if (upstreamResponse && typeof upstreamResponse === "object") {
+        return reply.status(statusCode).send(upstreamResponse);
+      }
+
+      return reply.status(statusCode).send({
+        error: {
+          code: "UPSTREAM_SERVICE_ERROR",
+          message:
+            typeof upstreamResponse === "string"
+              ? upstreamResponse
+              : "The upstream service request failed.",
+        },
+      });
+    }
 
     if (error.validation) {
       const response: Error = {
@@ -24,7 +44,12 @@ export function registerErrorHandler(app: FastifyInstance) {
       return reply.status(400).send(response);
     }
 
-    if (error.statusCode && error.statusCode < 500) {
+    if (
+      error.statusCode &&
+      error.statusCode < 500 &&
+      typeof error.code === "string" &&
+      typeof error.message === "string"
+    ) {
       const response: Error = {
         error: {
           code: error.code || "REQUEST_ERROR",
@@ -37,11 +62,17 @@ export function registerErrorHandler(app: FastifyInstance) {
 
     const response: Error = {
       error: {
-        code: "INTERNAL_SERVER_ERROR",
-        message: "An unexpected error occurred.",
+        code:
+          typeof error.code === "string"
+            ? error.code
+            : "INTERNAL_SERVER_ERROR",
+        message:
+          typeof error.message === "string"
+            ? error.message
+            : "An unexpected error occurred.",
       },
     };
 
-    return reply.status(500).send(response);
+    return reply.status(error.statusCode || 500).send(response);
   });
 }
