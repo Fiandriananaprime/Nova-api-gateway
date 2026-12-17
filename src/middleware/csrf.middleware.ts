@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { AuthClient } from "../clients/auth.client";
-import { getAccessToken } from "./auth.middleware";
+import { AuthClient } from "../clients/auth.client.js";
+import { getAccessToken } from "./auth.middleware.js";
 
 const authClient = new AuthClient();
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
