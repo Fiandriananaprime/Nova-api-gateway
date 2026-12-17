@@ -1,5 +1,5 @@
 import { FastifyRequest } from "fastify";
-import { AuthClient } from "../clients/auth.client";
+import { AuthClient } from "../clients/auth.client.js";
 import { getAccessTokenSession, type AuthPurpose } from "../database/redis.js";
 
 const authClient = new AuthClient();

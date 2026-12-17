@@ -1,6 +1,6 @@
 
-import { services } from "../config"
-import { http } from "./axios"
+import { services } from "../config/index.js"
+import { http } from "./axios.js"
 import type { AuthPurpose } from "../database/redis.js";
 
 const BASE_URL = services.auth

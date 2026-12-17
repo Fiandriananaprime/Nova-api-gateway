@@ -1,6 +1,6 @@
 import { createClient } from "redis";
 import type { FastifyInstance } from "fastify";
-import { UserRole } from "../middleware/auth.middleware";
+import { UserRole } from "../middleware/auth.middleware.js";
 
 export type AuthPurpose = "access" | "verification" | "sudo";
 
