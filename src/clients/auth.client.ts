@@ -1,5 +1,5 @@
 
-import { services } from "../config.js"
+import { services } from "../config/index.js"
 import { http } from "./axios.js"
 import type { AuthPurpose } from "../database/redis.js";
 
