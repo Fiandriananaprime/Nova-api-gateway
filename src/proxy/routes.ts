@@ -37,6 +37,7 @@ export const proxyRoutes: ProxyRoute[] = [
   { prefix: "/auth/me", service: "auth", authPurpose: "access" },
   { prefix: "/auth/logout", service: "auth", authPurpose: "access" },
   { prefix: "/auth/sudo", service: "auth", authPurpose: "access" },
+  { prefix: "/auth/oauth", service: "auth", public: true },
   { prefix: "/auth", service: "auth", public: true },
 
   { prefix: "/account/notifications", service: "notification", csrf: true },
@@ -115,9 +116,9 @@ export const proxyRoutes: ProxyRoute[] = [
 
   { prefix: "/delivery", service: "delivery", csrf: true },
 
-  { prefix: "/categories", service: "store", public: true },
+  { prefix: "/categories", service: "store", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
   { prefix: "/products", service: "product", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
-  { prefix: "/stores/:id/products", service:"product", public: true },
-  { prefix: "/stores/:id/reviews", service: "product", public: true },
-  { prefix: "/stores", service: "store", public: true, optionalAuth: true },
+  { prefix: "/stores/:id/products", service:"product", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
+  { prefix: "/stores/:id/reviews", service: "product", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
+  { prefix: "/stores", service: "store", public: true, publicMethods: ["GET", "HEAD"], optionalAuth: true, csrf: true },
 ];

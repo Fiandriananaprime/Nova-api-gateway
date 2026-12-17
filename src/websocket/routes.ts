@@ -29,7 +29,7 @@ export function websocketRoutes(app: FastifyInstance) {
     "/ws/orders/:id",
     {
       websocket: true,
-      preHandler: authenticate,
+      preHandler: (request) => authenticate(request),
     },
     (socket, request) => {
       const upstream = services.order;
@@ -51,7 +51,7 @@ export function websocketRoutes(app: FastifyInstance) {
     "/ws/orders/:id/tracking",
     {
       websocket: true,
-      preHandler: authenticate,
+      preHandler: (request) => authenticate(request),
     },
     (socket, request) => {
       const upstream = services.delivery;
@@ -95,7 +95,7 @@ export function websocketRoutes(app: FastifyInstance) {
     "/ws/notifications",
     {
       websocket: true,
-      preHandler: authenticate,
+      preHandler: (request) => authenticate(request),
     },
     (socket, request) => {
       const upstream = services.notification;
