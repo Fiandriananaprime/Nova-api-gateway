@@ -573,11 +573,19 @@ components:
             items:
               type: string
 
+    ProductImage:
+      type: object
+      required: [path, isDefault]
+      properties:
+        path: {type: string, minLength: 1, maxLength: 1024, description: Firebase Storage full path of the image}
+        isDefault: {type: boolean, default: false}
+
     ProductImageUploadResponse:
       type: object
-      required: [url]
+      required: [path, isDefault]
       properties:
-        url: {type: string, format: uri, description: CDN or persistent storage URL for the uploaded image}
+        path: {type: string, description: Firebase Storage full path of the uploaded image}
+        isDefault: {type: boolean, default: false}
 
     ProductVariant:
       type: object
@@ -602,7 +610,7 @@ components:
         storeName: {type: string}
         categoryId: {type: string, format: uuid}
         categoryName: {type: string}
-        images: {type: array, items: {type: object, properties: {url: {type: string, format: uri}, isDefault: {type: boolean}}}}
+        images: {type: array, items: {$ref: '#/components/schemas/ProductImage'}}
         stock: {type: integer, minimum: 0}
         sku: {type: string}
         tags: {type: array, items: {type: string}}
@@ -629,14 +637,7 @@ components:
         images:
           type: array
           items:
-            type: object
-            required: [url]
-            properties:
-              url:
-                type: string
-              isDefault:
-                type: boolean
-                default: false
+            $ref: '#/components/schemas/ProductImage'
         stock: {type: integer, minimum: 0}
         sku: {type: string}
         tags:
@@ -706,10 +707,12 @@ components:
 
     ProductInput:
       type: object
-      required: [name, price, categoryId, stock]
+      required: [name, storeName, categoryName, price, categoryId, stock]
       description: New seller products are created as moderation drafts. Submit a draft for review by PATCHing its resource with moderationStatus pending.
       properties:
         name: {type: string}
+        storeName: {type: string, minLength: 1}
+        categoryName: {type: string, minLength: 1}
         description: {type: string}
         brand: {type: string, nullable: true}
         categoryId: {type: string, format: uuid}
@@ -719,11 +722,7 @@ components:
         images:
           type: array
           items:
-            type: object
-            required: [url]
-            properties:
-              url: {type: string, format: uri}
-              isDefault: {type: boolean, default: false}
+            $ref: '#/components/schemas/ProductImage'
         price: {type: number, minimum: 0}
         stock: {type: integer, minimum: 0}
         specs:
@@ -2310,9 +2309,9 @@ components:
     CsrfToken:
       type: object
       required:
-      - token
+      - csrfToken
       properties:
-        token:
+        csrfToken:
           type: string
     PlatformSettings:
       type: object
