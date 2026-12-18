@@ -84,3 +84,9 @@ The service exposes health endpoints (including `/health` and `/health/services`
 ## CI
 
 GitHub Actions installs dependencies, builds TypeScript, and runs Vitest. The workflow needs read access to the private NovaMarket npm packages.
+
+## Shared contracts
+
+- `@Fiandriananaprime/nova_api_type` is pinned to exact version `2.0.1`.
+- Unimplemented feature prefixes return `501` with `{ error: { code: "NOT_IMPLEMENTED", message } }`.
+- Verify with `npm test -- --run` and `npx tsc --noEmit`.
