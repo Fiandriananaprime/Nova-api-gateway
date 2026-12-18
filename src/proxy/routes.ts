@@ -21,6 +21,7 @@ export interface ProxyRoute {
   authPurpose?: "access" | "verification" | "sudo";
   sudo?: boolean;
   sudoMethods?: string[];
+  unimplemented?: boolean;
 }
 
 export const proxyRoutes: ProxyRoute[] = [
@@ -66,15 +67,12 @@ export const proxyRoutes: ProxyRoute[] = [
   { prefix: "/seller/payout-methods", service: "payment", csrf: true },
   { prefix: "/seller/payout-settings", service: "payment", csrf: true },
   { prefix: "/seller/payouts", service: "payment", rewritePrefix: "/seller/payouts", csrf: true },
-  { prefix: "/seller/subscription", service: "payment", csrf: true },
   { prefix: "/seller/deliveries", service: "delivery", csrf: true },
   { prefix: "/seller/business", service: "store", csrf: true },
   { prefix: "/seller/products", service: "product", csrf: true },
   { prefix: "/seller/inventory", service: "product", csrf: true },
   { prefix: "/seller/orders", service: "order", csrf: true },
   { prefix: "/seller/balance", service: "payment", csrf: true },
-  { prefix: "/seller/dashboard", service: "store", csrf: true },
-  { prefix: "/seller/analytics", service: "store", csrf: true },
   { prefix: "/seller/reviews", service: "product", csrf: true },
   { prefix: "/seller/promotions", service: "product", csrf: true },
   { prefix: "/seller/customers", service: "user", csrf: true },
@@ -121,4 +119,16 @@ export const proxyRoutes: ProxyRoute[] = [
   { prefix: "/stores/:id/products", service:"product", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
   { prefix: "/stores/:id/reviews", service: "product", public: true, publicMethods: ["GET", "HEAD"], csrf: true },
   { prefix: "/stores", service: "store", public: true, publicMethods: ["GET", "HEAD"], optionalAuth: true, csrf: true },
+
+  // Explicitly deferred features: authenticated callers receive 501 NOT_IMPLEMENTED.
+  { prefix: "/api/novamarket-ai", service: "product", csrf: true, unimplemented: true },
+  { prefix: "/seller/dashboard", service: "store", csrf: true, unimplemented: true },
+  { prefix: "/seller/analytics", service: "store", csrf: true, unimplemented: true },
+  { prefix: "/seller/subscription", service: "payment", csrf: true, unimplemented: true },
+  { prefix: "/seller/ai", service: "payment", csrf: true, unimplemented: true },
+  { prefix: "/seller/automations", service: "payment", csrf: true, unimplemented: true },
+  { prefix: "/seller/team", service: "payment", csrf: true, unimplemented: true },
+  { prefix: "/seller/api-keys", service: "payment", csrf: true, unimplemented: true },
+  { prefix: "/seller/webhooks", service: "payment", csrf: true, unimplemented: true },
+  { prefix: "/seller/integrations", service: "payment", csrf: true, unimplemented: true },
 ];
